@@ -507,11 +507,11 @@ const GEM_BASE='https://generativelanguage.googleapis.com/v1beta/';
 async function geminiFetch(path,opts,key){
   const o=Object.assign({},opts||{});
   o.headers=Object.assign({'x-goog-api-key':key},o.headers||{});
-  try{ return await fetchWithTimeout(GEM_BASE+path,o,25000); }
+  try{ return await fetchWithTimeout(GEM_BASE+path,o,70000); }
   catch(e){
     if(e instanceof TypeError||/Failed to fetch/i.test(e.message||'')){
       const o2=Object.assign({},opts||{}); // retry with key in the URL
-      return await fetchWithTimeout(GEM_BASE+path+(path.includes('?')?'&':'?')+'key='+encodeURIComponent(key),o2,25000);
+      return await fetchWithTimeout(GEM_BASE+path+(path.includes('?')?'&':'?')+'key='+encodeURIComponent(key),o2,70000);
     }
     throw e;
   }
@@ -535,17 +535,22 @@ async function geminiErr(r){
   if(r.status===400&&/API key/i.test(t)) return 'Gemini rejected the key (check it was copied fully).';
   if(r.status===403) return 'Gemini refused access (403). '+t.slice(0,120);
   if(r.status===429) return 'Gemini free limit reached for now (429). Try again later.';
-  return 'Gemini '+r.status+(t?': '+t.slice(0,140):'');
+  return 'Gemini '+r.status+(t?': '+t.slice(0,160):'');
 }
 async function geminiCall(desc){
   const c=geminiCfg();
   let model=c.model||await geminiPickModel(c.key);
-  const body=JSON.stringify({
-    systemInstruction:{parts:[{text:NUTRI_SYS}]},
-    contents:[{role:'user',parts:[{text:'Meal: '+desc}]}],
-    generationConfig:{responseMimeType:'application/json',temperature:0.2}
-  });
-  const r=await geminiFetch('models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json'},body},c.key);
+  const mk=(think)=>{
+    const gc={responseMimeType:'application/json',temperature:0.2};
+    if(think){
+      if(/gemini-3/.test(model)) gc.thinkingConfig={thinkingLevel:'low'};
+      else if(/gemini-2\.5/.test(model)) gc.thinkingConfig={thinkingBudget:0};
+    }
+    return JSON.stringify({systemInstruction:{parts:[{text:NUTRI_SYS}]},contents:[{role:'user',parts:[{text:'Meal: '+desc}]}],generationConfig:gc});
+  };
+  const post=(think)=>geminiFetch('models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json'},body:mk(think)},c.key);
+  let r=await post(true);
+  if(r.status===400){ const r2=await post(false); if(r2.ok) r=r2; }
   if(!r.ok){
     if(r.status===404&&c.model){ localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model:''})); }
     throw new Error(await geminiErr(r));
@@ -596,7 +601,7 @@ async function saveGemini(){
     renderAiCard();
     const m=document.getElementById('gem-msg'); m.style.color='#4ade80';
     m.textContent='✓ Works. Model: '+(c&&c.model)+' · test meal ≈ '+p.grams+'g protein';
-  }catch(e){ msg.style.color='#f87171'; msg.textContent='Failed: '+(e.message||e); }
+  }catch(e){ const c2=geminiCfg(); msg.style.color='#f87171'; msg.textContent='Failed'+(c2&&c2.model?' ('+c2.model+')':'')+': '+(e.message||e); }
 }
 function removeGemini(){ localStorage.removeItem('vt_gemini'); renderAiCard(); }
 
