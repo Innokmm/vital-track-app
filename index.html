@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v6</title>
+<title>Vital Track v7</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -316,6 +316,10 @@
         <div class="debug-row"><span>Last saved</span><span id="dbg-lastsave" style="color:var(--accent)">Never</span></div>
       </div>
       <div class="card">
+        <div class="card-title">🤖 AI Assess (Gemini)</div>
+        <div id="ai-settings"></div>
+      </div>
+      <div class="card">
         <div class="card-title">☁ GitHub Sync</div>
         <div id="sync-content"></div>
       </div>
@@ -495,6 +499,106 @@ function restoreBackup(i){
   try{ data=JSON.parse(b.json); migrate(); localStorage.setItem(STORE_KEY,JSON.stringify(data)); _restoreIdx=null; updateDerived(); fullRefresh(); initMetrics(); alert('Restored snapshot from '+b.day); }
   catch(e){alert('Restore failed: '+e.message);}
 }
+
+// ── v7: AI nutrition via Gemini free tier (key stays in this browser) ──
+const NUTRI_SYS="You are a nutrition assistant. Estimate protein AND assess meal healthiness. Reply ONLY with valid JSON (no markdown): {\"grams\":12,\"breakdown\":[{\"item\":\"Oats 50g\",\"protein\":5}],\"note\":\"Rough estimate\",\"status\":\"healthy\",\"planNote\":\"Good choice\",\"tips\":\"\"}. Use status: healthy, unhealthy, or neutral. If unhealthy add short tips on how to improve. The person has slightly raised cholesterol, so judge healthiness with a heart-healthy diet in mind.";
+function geminiCfg(){try{return JSON.parse(localStorage.getItem('vt_gemini')||'null');}catch(e){return null;}}
+const GEM_BASE='https://generativelanguage.googleapis.com/v1beta/';
+async function geminiFetch(path,opts,key){
+  const o=Object.assign({},opts||{});
+  o.headers=Object.assign({'x-goog-api-key':key},o.headers||{});
+  try{ return await fetchWithTimeout(GEM_BASE+path,o,25000); }
+  catch(e){
+    if(e instanceof TypeError||/Failed to fetch/i.test(e.message||'')){
+      const o2=Object.assign({},opts||{}); // retry with key in the URL
+      return await fetchWithTimeout(GEM_BASE+path+(path.includes('?')?'&':'?')+'key='+encodeURIComponent(key),o2,25000);
+    }
+    throw e;
+  }
+}
+async function geminiPickModel(key){
+  const r=await geminiFetch('models?pageSize=200',{},key);
+  if(!r.ok) throw new Error(await geminiErr(r));
+  const j=await r.json();
+  const names=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
+  const flash=names.filter(n=>/flash/.test(n)&&!/(lite|image|tts|live|audio|embedding|exp|thinking|robotics|computer|learnlm)/.test(n));
+  if(flash.includes('gemini-flash-latest')) return 'gemini-flash-latest';
+  const stable=flash.filter(n=>!/preview/.test(n));
+  const pool=stable.length?stable:flash;
+  if(!pool.length) throw new Error('No Gemini Flash model is available for this key.');
+  const ver=n=>parseFloat((n.match(/(\d+(?:\.\d+)?)/)||[0,0])[1]);
+  pool.sort((a,b)=>ver(b)-ver(a)||a.length-b.length);
+  return pool[0];
+}
+async function geminiErr(r){
+  let t='';try{const j=await r.json();t=(j.error&&j.error.message)||'';}catch(e){}
+  if(r.status===400&&/API key/i.test(t)) return 'Gemini rejected the key (check it was copied fully).';
+  if(r.status===403) return 'Gemini refused access (403). '+t.slice(0,120);
+  if(r.status===429) return 'Gemini free limit reached for now (429). Try again later.';
+  return 'Gemini '+r.status+(t?': '+t.slice(0,140):'');
+}
+async function geminiCall(desc){
+  const c=geminiCfg();
+  let model=c.model||await geminiPickModel(c.key);
+  const body=JSON.stringify({
+    systemInstruction:{parts:[{text:NUTRI_SYS}]},
+    contents:[{role:'user',parts:[{text:'Meal: '+desc}]}],
+    generationConfig:{responseMimeType:'application/json',temperature:0.2}
+  });
+  const r=await geminiFetch('models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json'},body},c.key);
+  if(!r.ok){
+    if(r.status===404&&c.model){ localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model:''})); }
+    throw new Error(await geminiErr(r));
+  }
+  if(!c.model) localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model}));
+  const d=await r.json();
+  const raw=(d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts||[]).map(x=>x.text||'').join('')||'{}';
+  const p=JSON.parse(raw.replace(/```json|```/g,'').trim());
+  if(p.grams===undefined) throw new Error('Unexpected reply from Gemini.');
+  return p;
+}
+async function anthropicCall(desc){
+  const res=await fetchWithTimeout('https://api.anthropic.com/v1/messages',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:1000,system:NUTRI_SYS,messages:[{role:'user',content:'Meal: '+desc}]})
+  });
+  const d=await res.json();
+  const raw=d.content?.find(b=>b.type==='text')?.text||'{}';
+  return JSON.parse(raw.replace(/```json|```/g,'').trim());
+}
+async function aiNutrition(desc){
+  const c=geminiCfg();
+  if(c&&c.key) return geminiCall(desc);
+  try{ return await anthropicCall(desc); }
+  catch(e){ throw new Error('AI is not set up. Add your free Gemini key in the Debug tab (AI Assess card).'); }
+}
+function renderAiCard(){
+  const el=document.getElementById('ai-settings'); if(!el) return;
+  const c=geminiCfg();
+  el.innerHTML=
+   `<div style="font-size:12px;color:#888;margin-bottom:8px">AI Assess uses Google's free Gemini API. Only the meal text is sent. The key stays in this browser. Do not enable billing on the key's Google project.</div>`+
+   `<label class="field-label">Gemini API key ${c&&c.key?'(saved ✓ — leave empty to keep)':''}</label>`+
+   `<input type="password" id="gem-key" placeholder="AIza…" autocomplete="off">`+
+   `<button class="btn-primary" style="margin-top:10px" onclick="saveGemini()">Save &amp; test</button>`+
+   (c&&c.key?`<button class="btn-primary" style="margin-top:8px;background:#333;color:#ddd" onclick="removeGemini()">Remove key from this device</button>`:'')+
+   `<div id="gem-msg" style="font-size:12px;color:#888;margin-top:8px">${c&&c.model?'Model: '+c.model:''}</div>`;
+}
+async function saveGemini(){
+  const old=geminiCfg();
+  const key=document.getElementById('gem-key').value.trim()||(old&&old.key)||'';
+  const msg=document.getElementById('gem-msg');
+  if(!key){msg.textContent='Paste your key first.';return;}
+  localStorage.setItem('vt_gemini',JSON.stringify({key,model:''}));
+  msg.style.color='#888'; msg.textContent='Testing…';
+  try{
+    const p=await geminiCall('Bowl of oatmeal with berries');
+    const c=geminiCfg();
+    renderAiCard();
+    const m=document.getElementById('gem-msg'); m.style.color='#4ade80';
+    m.textContent='✓ Works. Model: '+(c&&c.model)+' · test meal ≈ '+p.grams+'g protein';
+  }catch(e){ msg.style.color='#f87171'; msg.textContent='Failed: '+(e.message||e); }
+}
+function removeGemini(){ localStorage.removeItem('vt_gemini'); renderAiCard(); }
 
 // ── v6: GitHub sync (logs.csv in a private data repo) ─────────────
 const GH_FILE='logs.csv';
@@ -1010,17 +1114,7 @@ async function estimateProtein(){
   btn.innerHTML='<span class="spinner"></span> Estimating…';
   document.getElementById('ai-result').style.display='none';
   try{
-    const res=await fetchWithTimeout('https://api.anthropic.com/v1/messages',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        model:'claude-sonnet-4-20250514',max_tokens:1000,
-        system:'You are a nutrition assistant. Estimate protein AND assess meal healthiness. Reply ONLY with valid JSON (no markdown): {"grams":12,"breakdown":[{"item":"Oats 50g","protein":5}],"note":"Rough estimate","status":"healthy","planNote":"Good choice","tips":""}. Use status: healthy, unhealthy, or neutral. If unhealthy add short tips on how to improve.',
-        messages:[{role:'user',content:`Meal: ${desc}`}]
-      })
-    });
-    const d=await res.json();
-    const raw=d.content?.find(b=>b.type==='text')?.text||'{}';
-    const p=JSON.parse(raw.replace(/```json|```/g,'').trim());
+    const p=await aiNutrition(desc);
     window._mealTips=p.tips||''; window._mealStatus=normaliseStatus(p.status, window._mealTips); window._mealPlanNote=p.planNote||'';
     const el=document.getElementById('ai-result');
     el.style.display='block';
@@ -1382,17 +1476,7 @@ async function estimateProteinEdit(){
   btn.innerHTML='<span class="spinner"></span> Estimating…';
   document.getElementById('e-ai-result').style.display='none';
   try{
-    const res=await fetchWithTimeout('https://api.anthropic.com/v1/messages',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        model:'claude-sonnet-4-20250514',max_tokens:1000,
-        system:'You are a nutrition assistant. Estimate protein AND assess meal healthiness. Reply ONLY with valid JSON (no markdown): {"grams":12,"breakdown":[{"item":"Oats 50g","protein":5}],"note":"Rough estimate","status":"healthy","planNote":"Good choice","tips":""}. Use status: healthy, unhealthy, or neutral. If unhealthy add short tips on how to improve.',
-        messages:[{role:'user',content:'Meal: '+desc}]
-      })
-    });
-    const d=await res.json();
-    const raw=d.content?.find(b=>b.type==='text')?.text||'{}';
-    const p=JSON.parse(raw.replace(/```json|```/g,'').trim());
+    const p=await aiNutrition(desc);
     p.status=normaliseStatus(p.status, p.tips||''); window._editEstimate=p;
     const el=document.getElementById('e-ai-result');
     el.style.display='block';
@@ -1405,7 +1489,7 @@ async function estimateProteinEdit(){
   }catch(err){
     const el=document.getElementById('e-ai-result');
     el.style.display='block';
-    el.innerHTML='<div style="background:#2a1a1a;border:1px solid var(--red);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--red)">Could not estimate. Try describing the meal in more detail.</div>';
+    el.innerHTML='<div style="background:#2a1a1a;border:1px solid var(--red);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--red)">Could not estimate: '+(err.message||err)+'</div>';
   }
   btn.disabled=false;
   btn.innerHTML='🤖 AI Assess';
@@ -1630,6 +1714,7 @@ function init(){
   updateDebug();
   renderBackups();
   renderSyncCard();
+  renderAiCard();
   setTimeout(()=>syncNow(false),1500);
   if(loaded) setTimeout(()=>setSaveStatus('idle',''),2000);
 }
