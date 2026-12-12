@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v8</title>
+<title>Vital Track v9</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -461,28 +461,14 @@ function autoBackup(){
   if(i>=0) list[i]=snap; else list.push(snap);
   while(list.length>7) list.shift();
   localStorage.setItem(BK_KEY,JSON.stringify(list));
-  try{localStorage.setItem('vt_autodl_pending','1');}catch(e){}
-  if(localStorage.getItem('vt_autodl')==='1') autoDownload(snap);
   renderBackups();
 }
-function autoDownload(snap){
-  try{
-    const blob=new Blob([snap.json],{type:'application/json'});
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(blob); a.download='vitaltrack-backup-'+snap.day+'.json';
-    document.body.appendChild(a); a.click(); a.remove();
-  }catch(e){console.error(e);}
-}
-function toggleAutoDl(){
-  const on=localStorage.getItem('vt_autodl')==='1';
-  localStorage.setItem('vt_autodl',on?'0':'1'); renderBackups();
-}
+try{localStorage.removeItem('vt_autodl');localStorage.removeItem('vt_autodl_pending');}catch(e){}
 let _restoreIdx=null;
 function renderBackups(){
   const el=document.getElementById('backups-content'); if(!el) return;
   const list=getBackups().slice().reverse();
-  const dl=localStorage.getItem('vt_autodl')==='1';
-  let h=`<div style="font-size:12px;color:#888;margin-bottom:8px">A snapshot is saved automatically after every log (one per day, last 7 days), on this device.</div>`;
+    let h=`<div style="font-size:12px;color:#888;margin-bottom:8px">A snapshot is kept inside this browser after every log (one per day, last 7 days). No files are created. Your logs are saved to your private GitHub repository.</div>`;
   h+=list.length?'':'<div style="color:#666;font-size:13px">No snapshots yet — log something.</div>';
   list.forEach((b,k)=>{
     const idx=getBackups().length-1-k;
@@ -490,8 +476,6 @@ function renderBackups(){
        (_restoreIdx===idx?`<span><button class="btn-primary" style="padding:4px 10px;margin:0" onclick="restoreBackup(${idx})">Yes, restore</button> <button style="padding:4px 10px" onclick="_restoreIdx=null;renderBackups()">No</button></span>`
         :`<button style="padding:4px 10px" onclick="_restoreIdx=${idx};renderBackups()">Restore</button>`)+`</div>`;
   });
-  h+=`<button class="btn-primary" style="margin-top:10px" onclick="toggleAutoDl()">${dl?'✅ Auto-download file after each log: ON':'⬜ Auto-download file after each log: OFF'}</button>`;
-  h+=`<div style="font-size:11px;color:#666;margin-top:6px">Optional. Chrome may ask to allow multiple downloads the first time; files go to your Downloads folder.</div>`;
   el.innerHTML=h;
 }
 function restoreBackup(i){
