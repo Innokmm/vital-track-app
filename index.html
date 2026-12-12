@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v7</title>
+<title>Vital Track v8</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -310,10 +310,10 @@
       <div class="page-title">🔧 Debug</div>
       <div class="card">
         <div class="card-title">Storage Info</div>
-        <div class="debug-row"><span>Method</span><span style="color:var(--blue)">localStorage (on-device)</span></div>
-        <div class="debug-row"><span>Key</span><span style="color:var(--accent)">vitaltrack_v1</span></div>
-        <div class="debug-row"><span>Save status</span><span id="dbg-status" style="color:var(--muted)">idle</span></div>
-        <div class="debug-row"><span>Last saved</span><span id="dbg-lastsave" style="color:var(--accent)">Never</span></div>
+        <div class="debug-row"><span>Stored</span><span id="dbg-where" style="color:var(--blue)">—</span></div>
+        <div class="debug-row"><span>GitHub repository</span><span id="dbg-repo" style="color:var(--accent)">—</span></div>
+        <div class="debug-row"><span>Last saved on this device</span><span id="dbg-lastsave" style="color:var(--accent)">Never</span></div>
+        <div class="debug-row"><span>Last GitHub sync</span><span id="dbg-lastsync" style="color:var(--accent)">Never</span></div>
       </div>
       <div class="card">
         <div class="card-title">🤖 AI Assess (Gemini)</div>
@@ -729,7 +729,7 @@ async function syncNow(manual){
     }
     if(!done) throw new Error('Conflict, please try again');
     const ts=new Date().toISOString();
-    localStorage.setItem('vt_lastsync',ts);
+    localStorage.setItem('vt_lastsync',ts); try{updateDebug();}catch(e){}
     setSyncStatus('ok','Synced '+new Date(ts).toLocaleTimeString());
   }catch(e){
     setSyncStatus('err','Failed: '+e.message);
@@ -767,6 +767,7 @@ function save() {
     try{autoBackup();}catch(e){console.error('backup',e);}
     try{scheduleSync();}catch(e){console.error('sync',e);}
     lastSave = new Date().toISOString();
+    try{localStorage.setItem('vt_lastsave',lastSave);}catch(e){}
     setSaveStatus('saved', '✓ Saved');
     setTimeout(() => setSaveStatus('idle', lastSave ? 'Saved ' + fmtTS(lastSave) : ''), 2000);
     updateDebug();
@@ -1556,7 +1557,14 @@ function updateDebug(){
   document.getElementById('dbg-wk').textContent=data.workoutLogs.length;
   document.getElementById('dbg-ml').textContent=data.mealLogs.length;
   document.getElementById('dbg-we').textContent=data.weightLogs.length;
-  document.getElementById('dbg-lastsave').textContent=lastSave?fmtTS(lastSave):'Never';
+  try{
+    const ls=lastSave||localStorage.getItem('vt_lastsave');
+    document.getElementById('dbg-lastsave').textContent=ls?new Date(ls).toLocaleString():'Never';
+    const c=ghCfg(), sy=localStorage.getItem('vt_lastsync');
+    document.getElementById('dbg-where').textContent=c&&c.token?'This device + GitHub':'This device only';
+    document.getElementById('dbg-repo').textContent=c&&c.token?c.repo:'Not connected';
+    document.getElementById('dbg-lastsync').textContent=sy?new Date(sy).toLocaleString():'Never';
+  }catch(e){}
   try{
     const raw=localStorage.getItem(STORE_KEY);
     document.getElementById('dbg-size').textContent=raw?`${(raw.length/1024).toFixed(1)} KB`:'0 KB';
