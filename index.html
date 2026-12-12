@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v10</title>
+<title>Vital Track v11</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -271,7 +271,10 @@
         </div>
         <label class="field-label" style="margin-top:10px">Date of birth</label>
         <input type="date" id="p-dob">
-        <button class="btn-primary" style="margin-bottom:8px" onclick="saveDOB()">Save Date of Birth</button>
+        <label class="field-label" style="margin-top:10px">Height (cm)</label>
+        <input type="number" id="p-height-in" inputmode="decimal" min="100" max="250" step="0.5">
+        <label class="field-label" style="margin-top:10px">Target weight (kg)</label>
+        <input type="number" id="p-target-in" inputmode="decimal" min="30" max="250" step="0.5">
         <button class="btn-primary" onclick="saveProfile()">Save Profile</button>
       </div>
       <div class="card">
@@ -444,12 +447,6 @@ function renderDerived(){
     row('Waist target (under half of height)','< '+(h/2).toFixed(0)+' cm','Waist-to-height ratio below 0.5 is linked with lower heart risk')+
     row('Daily protein target',PROTEIN_TARGET+' g','≈1.8 g per kg of current weight, for muscle building');
   el.innerHTML=html;
-}
-function saveDOB(){
-  const v=normaliseDate(document.getElementById('p-dob').value);
-  const d=new Date(v+'T00:00:00');
-  if(!v||isNaN(d)||d>new Date()||d.getFullYear()<1900){alert('Enter a valid date of birth.');return;}
-  data.profile.dob=v; save(); fullRefresh(); initMetrics();
 }
 // Auto-backup: rolling snapshots (one per day, last 7) in a separate key
 const BK_KEY='vitaltrack_backups';
@@ -652,7 +649,8 @@ function mergeRemote(text){
     } else if(t==='meta'){
       try{
         const m=JSON.parse(r[4]);
-        if(!data.profile.dob&&m.profile&&m.profile.dob){data.profile=Object.assign({},data.profile,m.profile);changed=true;}
+        if(m.profile&&(m.profile.updated||0)>(data.profile.updated||0)){data.profile=Object.assign({},data.profile,m.profile);changed=true;}
+        else if(!data.profile.dob&&m.profile&&m.profile.dob){data.profile=Object.assign({},data.profile,m.profile);changed=true;}
         data.savedMeals=data.savedMeals||{};
         Object.keys(m.savedMeals||{}).forEach(c=>{
           const have=(data.savedMeals[c]||[]);
@@ -1228,16 +1226,27 @@ function initMetrics(){
   {const _a=getAge();document.getElementById('p-age').textContent=_a===null?'—':_a;}
   document.getElementById('p-dob').value=data.profile.dob;
   updateDerived(); renderDerived();
+  document.getElementById('p-height-in').value=data.profile.height;
+  document.getElementById('p-target-in').value=data.profile.targetWeight;
   document.getElementById('p-height').textContent=data.profile.height;
   document.getElementById('p-target').textContent=data.profile.targetWeight;
   renderIndicators();
 }
 
 function saveProfile(){
-  data.profile.name=document.getElementById('p-name').value;
+  const dob=normaliseDate(document.getElementById('p-dob').value);
+  const d=new Date(dob+'T00:00:00');
+  const h=parseFloat(document.getElementById('p-height-in').value);
+  const t=parseFloat(document.getElementById('p-target-in').value);
+  if(!dob||isNaN(d)||d>new Date()||d.getFullYear()<1900){alert('Enter a valid date of birth.');return;}
+  if(!(h>=100&&h<=250)){alert('Enter a height between 100 and 250 cm.');return;}
+  if(!(t>=30&&t<=250)){alert('Enter a target weight between 30 and 250 kg.');return;}
+  data.profile.name=document.getElementById('p-name').value.trim();
+  data.profile.dob=dob; data.profile.height=h; data.profile.targetWeight=t;
+  data.profile.updated=Date.now();   // newest profile edit wins when syncing
   save();
+  initMetrics(); renderDashboard();
   alert('Profile saved!');
-  renderDashboard();
 }
 
 function logMetrics(){
