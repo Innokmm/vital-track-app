@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v11</title>
+<title>Vital Track v12</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -93,6 +93,20 @@
   .ex-row { background: var(--card2); border-radius: 10px; padding: 10px 12px; margin-bottom: 7px; }
   .ex-name { font-size: 13px; color: #ddd; margin-bottom: 6px; font-weight: 500; }
   .ex-fields { display: flex; gap: 7px; }
+  .sec-title { font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent); margin: 16px 0 4px; font-weight: 700; }
+  .sec-note { font-size: 12px; color: #888; margin-bottom: 8px; font-style: italic; }
+  .ex-card { background: var(--card2); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid transparent; }
+  .ex-card.skipped { opacity: 0.45; }
+  .ex-head { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: #e5e5e5; cursor: pointer; }
+  .ex-head input[type=checkbox] { width: 22px; height: 22px; accent-color: #4ade80; flex: none; margin: 0; }
+  .ex-note { font-size: 11px; color: #8a8a8a; margin: 4px 0 2px 32px; }
+  .set-row { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+  .set-lbl { width: 42px; font-size: 11px; color: #777; flex: none; }
+  .set-f { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .set-f input { width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 7px 4px; font-size: 14px; text-align: center; outline: none; font-family: 'DM Sans', sans-serif; }
+  .set-f small { font-size: 10px; color: #666; }
+  .set-actions { display: flex; gap: 8px; margin-top: 8px; margin-left: 50px; }
+  .set-actions button { background: none; border: 1px solid var(--border); color: #888; border-radius: 8px; font-size: 12px; padding: 4px 10px; cursor: pointer; }
   .ex-input { flex: 1; background: var(--card); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 6px 8px; font-size: 13px; text-align: center; outline: none; font-family: 'DM Sans', sans-serif; }
 
   /* Protein bar */
@@ -212,8 +226,11 @@
       <label class="field-label">Workout Type</label>
       <div class="template-grid" id="template-grid"></div>
       <div id="workout-form" style="display:none">
-        <label class="field-label">Duration (min)</label>
-        <input type="number" id="w-dur" value="45" min="5" max="180">
+        <div id="w-intro" class="sec-note"></div>
+        <div id="w-dur-wrap">
+          <label class="field-label">Duration (min)</label>
+          <input type="number" id="w-dur" value="45" min="5" max="180">
+        </div>
         <div id="exercises-section"></div>
         <label class="field-label">Add Exercise</label>
         <div style="display:flex;gap:8px">
@@ -608,7 +625,9 @@ function b64enc(str){const b=new TextEncoder().encode(str);let s='';b.forEach(c=
 function b64dec(b){const s=atob(b.replace(/\s/g,''));return new TextDecoder().decode(Uint8Array.from(s,c=>c.charCodeAt(0)));}
 const SYNC_TYPES={workout:'workoutLogs',meal:'mealLogs',weight:'weightLogs'};
 function recSummary(t,r){
-  if(t==='workout') return (r.type||'Workout')+' '+(r.duration||'')+'min';
+  if(t==='workout') return Array.isArray(r.exercises)&&r.exercises[0]&&Array.isArray(r.exercises[0].sets)
+    ? (r.type||'Workout')+': '+r.exercises.filter(e=>e.done).length+'/'+r.exercises.length+' exercises done'
+    : (r.type||'Workout')+' '+(r.duration||'')+'min';
   if(t==='meal') return (r.category||'')+': '+(r.description||'')+(r.protein?' ('+r.protein+'g protein)':'');
   return r.weight+'kg'+(r.bodyFat?' BF '+r.bodyFat+'%':'');
 }
@@ -793,10 +812,56 @@ const PROTEIN_REFS = [
   {food:'Greek yogurt 200g',g:15},{food:'Tuna can',g:30},{food:'Lentils 200g',g:18},
   {food:'Cottage cheese 150g',g:20},{food:'Whey shake',g:25},
 ];
+// ── v12: programs ─────────────────────────────────────────────────
+// fields: reps, kg, sec, min. side=true means "per side". optional=true starts unticked.
+const mk=(section,name,fields,sets,o)=>{o=o||{};return{
+  section,name,fields,
+  sets:sets.map(v=>{const r={};fields.forEach((f,k)=>r[f]=v[k]);return r;}),
+  side:!!o.side,note:o.note||'',secNote:o.secNote||'',done:!o.optional,optional:!!o.optional};};
+const rp=(n,v)=>Array.from({length:n},()=>v.slice());
+function buildA(){return[
+  mk('Warm Up','Cardio (machine)',['min'],[[5]],{secNote:'8-10 min'}),
+  mk('Warm Up','Upper Trapezius Stretch',['sec'],[[20]]),
+  mk('Warm Up','90/90 Hip Rotations',['reps'],[[10]],{side:true}),
+  mk('Warm Up','Open Book Thoracic Rotations',['reps'],[[10]]),
+  mk('Strength','Goblet Squat (kettlebell)',['reps','kg'],rp(3,[10,16]),{secNote:'Keep 10-15 reps range, add weight when able to do 15+ close to failure (1-2 reps in reserve)'}),
+  mk('Strength','Bench Press with Dumbbells',['reps','kg'],rp(3,[12,10])),
+  mk('Strength','Romanian Deadlift with Barbell',['reps','kg'],rp(3,[12,20])),
+  mk('Strength','Single Arm Landmine Overhead Press',['reps','kg'],rp(3,[8,0]),{note:'Use both arms if painful'}),
+  mk('Strength','Seated Lat Pulldown',['reps','kg'],rp(3,[12,20])),
+  mk('Strength','Bulgarian Split Squats',['reps','kg'],rp(3,[10,12]),{note:'Weight in one hand, e.g. kettlebell'}),
+  mk('Strength','Half-Kneeling Cable Row',['reps','kg'],rp(3,[12,15]),{note:'Start with weaker side'}),
+  mk('Strength','Cable Face Pulls with Hold',['reps','kg'],rp(3,[12,10]),{note:'Hold for 3 sec near face'}),
+  mk('Strength','Tricep Cable Pushdowns',['reps','kg'],rp(3,[12,15]),{note:'Till failure'}),
+  mk('Strength','Bicep Curl 21s',['reps','kg'],rp(3,[21,7])),
+  mk('Strength','Cable Woodchop (Horizontal)',['reps','kg'],rp(3,[10,10])),
+  mk('Strength','Farmer Carry (dumbbells)',['kg','sec'],rp(2,[20,30])),
+  mk('Stretching','Chest Stretch on Wall',['sec'],[[30]]),
+];}
+function buildB(){return[
+  mk('Warm Up','Bike or treadmill',['min'],[[5]]),
+  mk('Warm Up','Wall Angels',['reps'],[[10]]),
+  mk('Warm Up','Band External Rotation',['reps','kg'],rp(2,[12,0]),{side:true}),
+  mk('Warm Up','Supine Thoracic Rotation Stretch',['reps'],[[10]]),
+  mk('Warm Up','90/90 Hip Rotations',['reps'],[[10]],{side:true}),
+  mk('Strength','Leg Press',['reps','kg'],rp(3,[12,60])),
+  mk('Strength','Incline Dumbbell Chest Press',['reps','kg'],rp(3,[12,10]),{note:'15-30 degrees incline'}),
+  mk('Strength','Seated Cable Row',['reps','kg'],rp(3,[12,35]),{note:'Neutral grip (narrow handle); avoid shrugging'}),
+  mk('Strength','Goblet Step-Ups',['reps','kg'],[[10,10],[10,12]],{side:true}),
+  mk('Strength','Cable External Rotation',['reps','kg'],rp(2,[12,5]),{side:true,note:'Light weight, elbow tucked against side'}),
+  mk('Strength','Hip Thrust Machine',['reps','kg'],rp(3,[10,20]),{note:'Pause at top'}),
+  mk('Strength','Rear Delt Fly Machine',['reps','kg'],rp(2,[15,5]),{note:'No excessive shoulder extension - hands to 180 degrees only'}),
+  mk('Core','Kettlebell Halo',['reps','kg'],rp(2,[8,12]),{side:true}),
+  mk('Core','Suitcase Carry',['kg','sec'],rp(2,[20,30])),
+  mk('Arms (optional)','Overhead Cable Tricep Extension',['reps','kg'],rp(2,[12,5]),{optional:true}),
+  mk('Arms (optional)','Hammer Curls',['reps','kg'],rp(2,[12,6]),{optional:true}),
+  mk('Cool Down','Chest Doorway Stretch',['sec'],[[30]]),
+  mk('Cool Down','Lat Doorway Stretch',['sec'],[[30]]),
+  mk('Cool Down','Upper Trapezius Stretch',['sec'],[[30]]),
+];}
 const TEMPLATES = [
-  {id:'push',name:'Push Day',icon:'🏋️',exercises:['Bench Press','Dumbbell Fly','Tricep Pushdown','Lateral Raise']},
-  {id:'pull',name:'Pull Day',icon:'💪',exercises:['Lat Pulldown','Cable Row','Bicep Curl','Face Pull']},
-  {id:'legs',name:'Leg Day',icon:'🦵',exercises:['Squat','Leg Press','Romanian Deadlift','Calf Raise']},
+  {id:'wa',name:'Workout A',icon:'🅰️',program:true,build:buildA,intro:''},
+  {id:'wb',name:'Workout B',icon:'🅱️',program:true,build:buildB,intro:'Keep upper-body exercises light with comfortable range of motion.'},
   {id:'home',name:'Home',icon:'🏠',exercises:['Push-ups','Pull-ups','Plank','Bodyweight Squat','Lunges']},
   {id:'yoga',name:'Yoga',icon:'🧘',exercises:['Sun Salutation','Warrior Flow','Hip Opener','Spinal Twist']},
   {id:'hike',name:'Hike/Cardio',icon:'🥾',exercises:[]},
@@ -887,7 +952,12 @@ function renderDashboard(){
 
 // ── Workout ───────────────────────────────────────────────────────
 let selectedTemplate=null;
-let exercises=[];
+let exercises=[];      // free-form rows (Home, Yoga, Hike)
+let progEx=[];         // program exercises
+let editExercises=[];  // program exercises while editing in History
+const escH=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const FLD={reps:'reps',kg:'kg',sec:'sec',min:'min'};
+function getEx(v){ return v==='progEx'?progEx:editExercises; }
 
 function initWorkout(){
   document.getElementById('w-date').value=today();
@@ -898,12 +968,39 @@ function initWorkout(){
     </button>`).join('');
 }
 
+function exEditorHTML(v){
+  const arr=getEx(v); let last=null, h='';
+  arr.forEach((ex,i)=>{
+    if(ex.section!==last){ last=ex.section; h+=`<div class="sec-title">${escH(ex.section)}</div>`; }
+    if(ex.secNote) h+=`<div class="sec-note">${escH(ex.secNote)}</div>`;
+    const multi=ex.sets.length>1||ex.fields.includes('kg');
+    h+=`<div class="ex-card${ex.done?'':' skipped'}">
+      <label class="ex-head"><input type="checkbox" ${ex.done?'checked':''} onchange="exTick('${v}',${i},this.checked)"><span>${escH(ex.name)}</span></label>
+      ${ex.note?`<div class="ex-note">${escH(ex.note)}</div>`:''}
+      ${ex.sets.map((st,k)=>`<div class="set-row"><span class="set-lbl">${multi?'Set '+(k+1):''}</span>${ex.fields.map(f=>`<label class="set-f"><input type="number" inputmode="decimal" step="any" value="${st[f]==null?'':st[f]}" oninput="exSet('${v}',${i},${k},'${f}',this.value)"><small>${f==='reps'&&ex.side?'reps/side':FLD[f]}</small></label>`).join('')}</div>`).join('')}
+      ${ex.fields.includes('reps')&&ex.fields.includes('kg')||ex.fields.includes('sec')&&ex.fields.includes('kg')?`<div class="set-actions"><button onclick="exAddSet('${v}',${i})">+ set</button>${ex.sets.length>1?`<button onclick="exDelSet('${v}',${i})">− set</button>`:''}</div>`:''}
+    </div>`;
+  });
+  return h;
+}
+function exRender(v){
+  const el=document.getElementById(v==='progEx'?'exercises-section':'e-ex-section');
+  if(el) el.innerHTML=exEditorHTML(v);
+}
+function exTick(v,i,on){ getEx(v)[i].done=!!on; exRender(v); }
+function exSet(v,i,k,f,val){ getEx(v)[i].sets[k][f]=(val===''?'':Number(val)); }
+function exAddSet(v,i){ const ex=getEx(v)[i]; ex.sets.push(Object.assign({},ex.sets[ex.sets.length-1])); exRender(v); }
+function exDelSet(v,i){ const ex=getEx(v)[i]; if(ex.sets.length>1) ex.sets.pop(); exRender(v); }
+
 function selectTemplate(id){
   selectedTemplate=TEMPLATES.find(t=>t.id===id);
   document.querySelectorAll('.template-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('tmpl-'+id).classList.add('active');
-  exercises=selectedTemplate.exercises.map(e=>({name:e,sets:'',reps:'',kg:''}));
-  renderExercises();
+  const prog=!!selectedTemplate.program;
+  document.getElementById('w-dur-wrap').style.display=prog?'none':'block';
+  document.getElementById('w-intro').textContent=prog?(selectedTemplate.intro||''):'';
+  if(prog){ progEx=selectedTemplate.build(); exercises=[]; exRender('progEx'); }
+  else { exercises=selectedTemplate.exercises.map(e=>({name:e,sets:'',reps:'',kg:''})); progEx=[]; renderExercises(); }
   document.getElementById('workout-form').style.display='block';
 }
 
@@ -913,7 +1010,7 @@ function renderExercises(){
   sec.innerHTML=`<label class="field-label">Exercises — Sets × Reps × kg</label>`+
     exercises.map((ex,i)=>`
       <div class="ex-row">
-        <div class="ex-name">${ex.name}</div>
+        <div class="ex-name">${escH(ex.name)}</div>
         <div class="ex-fields">
           <input class="ex-input" type="number" placeholder="sets" value="${ex.sets}" oninput="exercises[${i}].sets=this.value">
           <input class="ex-input" type="number" placeholder="reps" value="${ex.reps}" oninput="exercises[${i}].reps=this.value">
@@ -925,28 +1022,72 @@ function renderExercises(){
 function addCustomEx(){
   const inp=document.getElementById('w-custom');
   if(!inp.value.trim())return;
-  exercises.push({name:inp.value.trim(),sets:'',reps:'',kg:''});
+  if(selectedTemplate&&selectedTemplate.program){
+    progEx.push({section:'Extra',name:inp.value.trim(),fields:['reps','kg'],sets:[{reps:'',kg:''}],side:false,note:'',secNote:'',done:true,optional:false});
+    exRender('progEx');
+  } else {
+    exercises.push({name:inp.value.trim(),sets:'',reps:'',kg:''});
+    renderExercises();
+  }
   inp.value='';
-  renderExercises();
 }
 
 function logWorkout(){
   if(!selectedTemplate){alert('Pick a workout type first.');return;}
-  data.workoutLogs.push({
+  const rec={
     id:Date.now(),
     date:normaliseDate(document.getElementById('w-date').value),
     type:selectedTemplate.name,
     icon:selectedTemplate.icon,
-    duration:Number(document.getElementById('w-dur').value)||45,
-    exercises:[...exercises],
     notes:document.getElementById('w-notes').value,
-  });
+  };
+  if(selectedTemplate.program){
+    if(!progEx.some(e=>e.done)){alert('Tick at least one exercise you did.');return;}
+    rec.program=selectedTemplate.id;
+    rec.exercises=JSON.parse(JSON.stringify(progEx));
+  } else {
+    rec.duration=Number(document.getElementById('w-dur').value)||45;
+    rec.exercises=[...exercises];
+  }
+  data.workoutLogs.push(rec);
   save();
-  selectedTemplate=null;exercises=[];
+  selectedTemplate=null;exercises=[];progEx=[];
+  document.getElementById('exercises-section').innerHTML='';
   document.querySelectorAll('.template-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('workout-form').style.display='none';
   document.getElementById('w-notes').value='';
   alert('Workout logged! 💪');
+}
+
+// Readable summary of one program exercise's sets, e.g. "3×12×10kg" or "12/side×10kg · 12/side×12kg"
+function setStr(st,ex){
+  const side=ex.side?'/side':'';
+  if(st.reps!==''&&st.reps!=null&&ex.fields.includes('reps')){
+    return ex.fields.includes('kg')&&st.kg!==''&&st.kg!=null?st.reps+side+'×'+st.kg+'kg':st.reps+(ex.side?' reps/side':' reps');
+  }
+  if(ex.fields.includes('kg')&&ex.fields.includes('sec')) return st.kg+'kg '+st.sec+'s';
+  if(ex.fields.includes('sec')) return st.sec+'s';
+  if(ex.fields.includes('min')) return st.min+' min';
+  return '';
+}
+function exSummary(ex){
+  const ss=ex.sets.map(st=>setStr(st,ex)).filter(Boolean);
+  if(!ss.length) return '';
+  if(ss.length>1&&ss.every(x=>x===ss[0])) return ss.length+'×'+ss[0];
+  return ss.join(' · ');
+}
+function isProgramLog(w){ return !!(w.program||(w.exercises&&w.exercises[0]&&Array.isArray(w.exercises[0].sets))); }
+function workoutBodyHTML(w){
+  if(isProgramLog(w)){
+    const done=w.exercises.filter(e=>e.done), skipped=w.exercises.filter(e=>!e.done);
+    return done.map(e=>`<div style="font-size:12px;color:#aaa;margin-bottom:3px;padding-left:4px">✓ ${escH(e.name)}${exSummary(e)?' — '+exSummary(e):''}</div>`).join('')+
+      (skipped.length?`<div style="font-size:11px;color:#666;margin-top:6px;padding-left:4px">Skipped: ${skipped.map(e=>escH(e.name)).join(', ')}</div>`:'');
+  }
+  return w.exercises.filter(e=>e.sets||e.reps||e.kg).map(e=>`<div style="font-size:12px;color:#aaa;margin-bottom:3px;padding-left:4px">${escH(e.name)}${e.sets?` — ${e.sets}×${e.reps}`:''}${e.kg?` @ ${e.kg}kg`:''}</div>`).join('');
+}
+function workoutSubHTML(w){
+  if(isProgramLog(w)){ const d=w.exercises.filter(e=>e.done).length; return fmt(w.date)+' · '+d+' of '+w.exercises.length+' exercises done'; }
+  return fmt(w.date)+' · '+w.duration+' min';
 }
 
 // ── Diet ──────────────────────────────────────────────────────────
@@ -1336,9 +1477,9 @@ function renderHistory(){
       <div class="hist-card">
         <div class="hist-header">
           <span style="font-size:22px">${w.icon}</span>
-          <div style="flex:1"><div style="font-size:14px;font-weight:700">${w.type}</div><div style="font-size:12px;color:var(--muted)">${fmt(w.date)} · ${w.duration} min</div></div>
+          <div style="flex:1"><div style="font-size:14px;font-weight:700">${w.type}</div><div style="font-size:12px;color:var(--muted)">${workoutSubHTML(w)}</div></div>
         </div>
-        ${w.exercises.filter(e=>e.sets||e.reps||e.kg).map(e=>`<div style="font-size:12px;color:#aaa;margin-bottom:3px;padding-left:4px">${e.name}${e.sets?` — ${e.sets}×${e.reps}`:''}${e.kg?` @ ${e.kg}kg`:''}</div>`).join('')}
+        ${workoutBodyHTML(w)}
         ${w.notes?`<div style="font-size:12px;color:#777;margin-top:6px;font-style:italic">📝 ${w.notes}</div>`:''}
         <div class="hist-actions">
           <button class="btn-edit" onclick="openEdit('workout',${w.id})">Edit</button>
@@ -1446,8 +1587,8 @@ function openEdit(type,id){
       <div class="card">
         <label class="field-label">Date</label>
         <input type="date" id="e-date" value="${item.date}">
-        <label class="field-label">Duration (min)</label>
-        <input type="number" id="e-dur" value="${item.duration}">
+        ${isProgramLog(item)?'<div id="e-ex-section"></div>':`<label class="field-label">Duration (min)</label>
+        <input type="number" id="e-dur" value="${item.duration}">`}
         <label class="field-label">Notes</label>
         <textarea id="e-notes">${item.notes||''}</textarea>
         <button class="btn-primary" onclick="saveEdit()">✓ Save Changes</button>
@@ -1465,6 +1606,7 @@ function openEdit(type,id){
       </div>`;
   }
   document.getElementById('edit-form').innerHTML=html;
+  if(type==='workout'&&isProgramLog(item)){ editExercises=JSON.parse(JSON.stringify(item.exercises)); exRender('editExercises'); }
   document.getElementById('edit-modal').classList.add('open');
 }
 
@@ -1522,7 +1664,7 @@ function saveEdit(){
   } else if(editType==='workout'){
     data.workoutLogs=data.workoutLogs.map(x=>x.id===editId?{...x,
       date:normaliseDate(document.getElementById('e-date').value),
-      duration:Number(document.getElementById('e-dur').value)||45,
+      ...(isProgramLog(x)?{exercises:JSON.parse(JSON.stringify(editExercises))}:{duration:Number(document.getElementById('e-dur').value)||45}),
       notes:document.getElementById('e-notes').value,
     }:x);
   } else if(editType==='weight'){
