@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v9</title>
+<title>Vital Track v10</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -489,13 +489,14 @@ const NUTRI_SYS="You are a nutrition assistant. Estimate protein AND assess meal
 function geminiCfg(){try{return JSON.parse(localStorage.getItem('vt_gemini')||'null');}catch(e){return null;}}
 const GEM_BASE='https://generativelanguage.googleapis.com/v1beta/';
 async function geminiFetch(path,opts,key){
-  const o=Object.assign({},opts||{});
+  const o=Object.assign({},opts||{}); delete o._retried;
   o.headers=Object.assign({'x-goog-api-key':key},o.headers||{});
-  try{ return await fetchWithTimeout(GEM_BASE+path,o,70000); }
+  try{ return await fetchWithTimeout(GEM_BASE+path,o,45000); }
   catch(e){
+    if(/timed out/i.test(e.message||'')&&!opts._retried){ return await geminiFetch(path,Object.assign({},opts,{_retried:true}),key); }
     if(e instanceof TypeError||/Failed to fetch/i.test(e.message||'')){
-      const o2=Object.assign({},opts||{}); // retry with key in the URL
-      return await fetchWithTimeout(GEM_BASE+path+(path.includes('?')?'&':'?')+'key='+encodeURIComponent(key),o2,70000);
+      const o2=Object.assign({},opts||{}); delete o2._retried; // retry with key in the URL
+      return await fetchWithTimeout(GEM_BASE+path+(path.includes('?')?'&':'?')+'key='+encodeURIComponent(key),o2,45000);
     }
     throw e;
   }
@@ -527,8 +528,8 @@ async function geminiCall(desc){
   const mk=(think)=>{
     const gc={responseMimeType:'application/json',temperature:0.2};
     if(think){
-      if(/gemini-3/.test(model)) gc.thinkingConfig={thinkingLevel:'low'};
-      else if(/gemini-2\.5/.test(model)) gc.thinkingConfig={thinkingBudget:0};
+      if(/gemini-2\.5/.test(model)) gc.thinkingConfig={thinkingBudget:0};
+      else gc.thinkingConfig={thinkingLevel:'low'};
     }
     return JSON.stringify({systemInstruction:{parts:[{text:NUTRI_SYS}]},contents:[{role:'user',parts:[{text:'Meal: '+desc}]}],generationConfig:gc});
   };
