@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v14</title>
+<title>Vital Track v15</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -185,7 +185,7 @@
   <div id="header">
     <div>
       <div class="logo">VITAL TRACK</div>
-      <div class="logo-sub">Health &amp; Longevity</div>
+      <div class="logo-sub">Health &amp; Longevity · <span id="app-ver"></span></div>
     </div>
     <div style="display:flex;align-items:center;gap:10px">
       <button id="wt-chip" onclick="goLogWeight()" title="Weight today" style="background:none;border:1px solid var(--border,#333);color:var(--muted,#888);border-radius:8px;padding:4px 9px;font-size:12px">⚖ …</button>
@@ -336,6 +336,7 @@
       <div class="page-title">🔧 Debug</div>
       <div class="card">
         <div class="card-title">Storage Info</div>
+        <div class="debug-row"><span>App version</span><span id="dbg-version" style="color:var(--accent)">—</span></div>
         <div class="debug-row"><span>Stored</span><span id="dbg-where" style="color:var(--blue)">—</span></div>
         <div class="debug-row"><span>GitHub repository</span><span id="dbg-repo" style="color:var(--accent)">—</span></div>
         <div class="debug-row"><span>Last saved on this device</span><span id="dbg-lastsave" style="color:var(--accent)">Never</span></div>
@@ -912,6 +913,10 @@ function gaugeHTML(val,min,max,okLabel,color){
   const pct=Math.min(Math.max((val-min)/(max-min)*100,0),100);
   return `<div class="gauge-wrap"><div class="gauge-fill" style="width:${pct}%;background:${color}"></div></div><div class="gauge-labels"><span>${min}</span><span style="color:#4ade80">${okLabel}</span><span>${max}</span></div>`;
 }
+
+// ── v15: version label (read from <title>, so it can never disagree) ──
+const APP_VERSION=(document.title.match(/v\d+/)||['?'])[0];
+document.addEventListener('DOMContentLoaded',()=>{const e=document.getElementById('app-ver'); if(e) e.textContent=APP_VERSION;});
 
 // ── v13: weight-today indicator ───────────────────────────────────
 function todaysWeightLog(){
@@ -1742,6 +1747,7 @@ function updateDebug(){
   document.getElementById('dbg-ml').textContent=data.mealLogs.length;
   document.getElementById('dbg-we').textContent=data.weightLogs.length;
   try{
+    document.getElementById('dbg-version').textContent=APP_VERSION;
     const ls=lastSave||localStorage.getItem('vt_lastsave');
     document.getElementById('dbg-lastsave').textContent=ls?new Date(ls).toLocaleString():'Never';
     const c=ghCfg(), sy=localStorage.getItem('vt_lastsync');
