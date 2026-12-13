@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v13</title>
+<title>Vital Track v14</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -1532,11 +1532,13 @@ function renderHistory(){
         </div>
       </div>`).join('');
   } else if(histView==='meals'){
-    const MEAL_ORDER=['Breakfast','Lunch','Dinner','Snack'];
+    // v14: within a day show Dinner → Snack → Lunch → Breakfast
+    const MEAL_ORDER=['Dinner','Snack','Lunch','Breakfast'];
+    const rank=c=>{const i=MEAL_ORDER.indexOf(c);return i<0?99:i;};
     const ml=[...data.mealLogs].sort((a,b)=>{
       const dateDiff = normaliseDate(b.date).localeCompare(normaliseDate(a.date));
       if(dateDiff!==0) return dateDiff;
-      return MEAL_ORDER.indexOf(a.category) - MEAL_ORDER.indexOf(b.category);
+      return rank(a.category) - rank(b.category) || (b.id||0) - (a.id||0);
     });
     if(!ml.length){el.innerHTML=`<div style="color:var(--muted);text-align:center;padding:40px 0">No meals logged yet.</div>`;return;}
     el.innerHTML=ml.map(m=>`
