@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v12</title>
+<title>Vital Track v13</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -188,6 +188,7 @@
       <div class="logo-sub">Health &amp; Longevity</div>
     </div>
     <div style="display:flex;align-items:center;gap:10px">
+      <button id="wt-chip" onclick="goLogWeight()" title="Weight today" style="background:none;border:1px solid var(--border,#333);color:var(--muted,#888);border-radius:8px;padding:4px 9px;font-size:12px">⚖ …</button>
       <button id="sync-btn" onclick="syncNow(true)" style="background:none;border:1px solid var(--border,#333);color:var(--muted,#888);border-radius:8px;padding:4px 9px;font-size:12px">☁ Sync</button>
       <div class="save-status" id="save-status">Loading…</div>
     </div>
@@ -200,10 +201,11 @@
         <div class="greeting-sub" id="greeting">Good evening,</div>
         <div class="greeting-name" id="greeting-name">Athlete 👋</div>
       </div>
+      <div id="weight-today"></div>
       <div class="stats-grid" id="stats-grid"></div>
       <div class="card">
         <div class="card-title">📋 Your Plan</div>
-        <div class="plan-row"><div class="plan-dot"></div>Gym 2–3× per week (Push/Pull/Legs)</div>
+        <div class="plan-row"><div class="plan-dot"></div>Gym 2–3× per week (Workout A or B)</div>
         <div class="plan-row"><div class="plan-dot"></div>Home workout or yoga on off days</div>
         <div class="plan-row"><div class="plan-dot"></div>Weekend hiking as active recovery</div>
         <div class="plan-row"><div class="plan-dot" style="background:var(--amber)"></div>⚠️ Avoid overhead press (shoulder)</div>
@@ -227,6 +229,10 @@
       <div class="template-grid" id="template-grid"></div>
       <div id="workout-form" style="display:none">
         <div id="w-intro" class="sec-note"></div>
+        <div id="w-steps-wrap" style="display:none">
+          <label class="field-label">Steps</label>
+          <input type="number" id="w-steps" inputmode="numeric" min="0" step="1" placeholder="e.g. 10000">
+        </div>
         <div id="w-dur-wrap">
           <label class="field-label">Duration (min)</label>
           <input type="number" id="w-dur" value="45" min="5" max="180">
@@ -625,6 +631,7 @@ function b64enc(str){const b=new TextEncoder().encode(str);let s='';b.forEach(c=
 function b64dec(b){const s=atob(b.replace(/\s/g,''));return new TextDecoder().decode(Uint8Array.from(s,c=>c.charCodeAt(0)));}
 const SYNC_TYPES={workout:'workoutLogs',meal:'mealLogs',weight:'weightLogs'};
 function recSummary(t,r){
+  if(t==='workout'&&r.steps!=null) return (r.type||'Workout')+': '+r.steps+' steps';
   if(t==='workout') return Array.isArray(r.exercises)&&r.exercises[0]&&Array.isArray(r.exercises[0].sets)
     ? (r.type||'Workout')+': '+r.exercises.filter(e=>e.done).length+'/'+r.exercises.length+' exercises done'
     : (r.type||'Workout')+' '+(r.duration||'')+'min';
@@ -768,6 +775,7 @@ function save() {
     localStorage.setItem(STORE_KEY, JSON.stringify(data));
     try{autoBackup();}catch(e){console.error('backup',e);}
     try{scheduleSync();}catch(e){console.error('sync',e);}
+    try{updateWeightChip();}catch(e){}
     lastSave = new Date().toISOString();
     try{localStorage.setItem('vt_lastsave',lastSave);}catch(e){}
     setSaveStatus('saved', '✓ Saved');
@@ -864,7 +872,7 @@ const TEMPLATES = [
   {id:'wb',name:'Workout B',icon:'🅱️',program:true,build:buildB,intro:'Keep upper-body exercises light with comfortable range of motion.'},
   {id:'home',name:'Home',icon:'🏠',exercises:['Push-ups','Pull-ups','Plank','Bodyweight Squat','Lunges']},
   {id:'yoga',name:'Yoga',icon:'🧘',exercises:['Sun Salutation','Warrior Flow','Hip Opener','Spinal Twist']},
-  {id:'hike',name:'Hike/Cardio',icon:'🥾',exercises:[]},
+  {id:'hike',name:'Hike/Cardio',icon:'🥾',steps:true,exercises:[]},
 ];
 
 // ── Status helpers ────────────────────────────────────────────────
@@ -905,6 +913,33 @@ function gaugeHTML(val,min,max,okLabel,color){
   return `<div class="gauge-wrap"><div class="gauge-fill" style="width:${pct}%;background:${color}"></div></div><div class="gauge-labels"><span>${min}</span><span style="color:#4ade80">${okLabel}</span><span>${max}</span></div>`;
 }
 
+// ── v13: weight-today indicator ───────────────────────────────────
+function todaysWeightLog(){
+  const t=today();
+  const l=data.weightLogs.filter(x=>normaliseDate(x.date)===t);
+  return l.length?l[l.length-1]:null;
+}
+function goLogWeight(){
+  showPage('metrics',document.querySelectorAll('.nav-btn')[3]);
+  setTimeout(()=>{const e=document.getElementById('me-weight'); if(e) e.focus();},100);
+}
+function updateWeightChip(){
+  const l=todaysWeightLog();
+  const chip=document.getElementById('wt-chip');
+  if(chip){
+    chip.textContent=l?'⚖ ✓ '+l.weight:'⚖ not logged';
+    chip.style.color=l?'#4ade80':'#fbbf24';
+    chip.style.borderColor=l?'#1f5a36':'#6b5314';
+  }
+  const card=document.getElementById('weight-today');
+  if(card){
+    card.innerHTML=l
+      ?`<div class="card" style="border-color:#1f5a36;display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:14px"><div style="font-size:24px">✅</div><div style="flex:1"><div style="font-size:14px;font-weight:700;color:#4ade80">Weight logged today</div><div style="font-size:12px;color:#888">${l.weight} kg${l.bodyFat?' · body fat '+l.bodyFat+'%':''}</div></div></div>`
+      :`<div class="card" onclick="goLogWeight()" style="border-color:#6b5314;display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:14px;cursor:pointer"><div style="font-size:24px">⚖️</div><div style="flex:1"><div style="font-size:14px;font-weight:700;color:#fbbf24">Weight not logged today</div><div style="font-size:12px;color:#888">Tap to log it</div></div><div style="color:#fbbf24;font-size:18px">›</div></div>`;
+  }
+}
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ try{updateWeightChip();}catch(e){} } });
+
 // ── Navigation ────────────────────────────────────────────────────
 function showPage(id, btn) {
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
@@ -919,6 +954,7 @@ function showPage(id, btn) {
 
 // ── Dashboard ─────────────────────────────────────────────────────
 function renderDashboard(){
+  updateWeightChip();
   const {profile,workoutLogs,weightLogs}=data;
   const lastLog=weightLogs.length?weightLogs[weightLogs.length-1]:null;
   const lastW=lastLog?lastLog.weight:profile.weight;
@@ -997,7 +1033,8 @@ function selectTemplate(id){
   document.querySelectorAll('.template-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('tmpl-'+id).classList.add('active');
   const prog=!!selectedTemplate.program;
-  document.getElementById('w-dur-wrap').style.display=prog?'none':'block';
+  document.getElementById('w-dur-wrap').style.display=(prog||selectedTemplate.steps)?'none':'block';
+  document.getElementById('w-steps-wrap').style.display=selectedTemplate.steps?'block':'none';
   document.getElementById('w-intro').textContent=prog?(selectedTemplate.intro||''):'';
   if(prog){ progEx=selectedTemplate.build(); exercises=[]; exRender('progEx'); }
   else { exercises=selectedTemplate.exercises.map(e=>({name:e,sets:'',reps:'',kg:''})); progEx=[]; renderExercises(); }
@@ -1045,6 +1082,11 @@ function logWorkout(){
     if(!progEx.some(e=>e.done)){alert('Tick at least one exercise you did.');return;}
     rec.program=selectedTemplate.id;
     rec.exercises=JSON.parse(JSON.stringify(progEx));
+  } else if(selectedTemplate.steps){
+    const n=Math.round(Number(document.getElementById('w-steps').value));
+    if(!(n>0)){alert('Enter the number of steps.');return;}
+    rec.steps=n;
+    rec.exercises=[...exercises];
   } else {
     rec.duration=Number(document.getElementById('w-dur').value)||45;
     rec.exercises=[...exercises];
@@ -1056,6 +1098,7 @@ function logWorkout(){
   document.querySelectorAll('.template-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('workout-form').style.display='none';
   document.getElementById('w-notes').value='';
+  document.getElementById('w-steps').value='';
   alert('Workout logged! 💪');
 }
 
@@ -1087,6 +1130,7 @@ function workoutBodyHTML(w){
 }
 function workoutSubHTML(w){
   if(isProgramLog(w)){ const d=w.exercises.filter(e=>e.done).length; return fmt(w.date)+' · '+d+' of '+w.exercises.length+' exercises done'; }
+  if(w.steps!=null) return fmt(w.date)+' · '+Number(w.steps).toLocaleString()+' steps';
   return fmt(w.date)+' · '+w.duration+' min';
 }
 
@@ -1394,11 +1438,12 @@ function logMetrics(){
   const w=parseFloat(document.getElementById('me-weight').value);
   const bf=parseFloat(document.getElementById('me-bf').value);
   if(!w){alert('Enter your weight.');return;}
-  const log={id:Date.now(),date:document.getElementById('me-date').value,weight:w};
+  const log={id:Date.now(),date:normaliseDate(document.getElementById('me-date').value),weight:w};
   if(bf)log.bodyFat=bf;
   data.weightLogs.push(log);
   save();
   renderIndicators();
+  renderDashboard();
   alert('Metrics logged! 📈');
 }
 
@@ -1587,8 +1632,9 @@ function openEdit(type,id){
       <div class="card">
         <label class="field-label">Date</label>
         <input type="date" id="e-date" value="${item.date}">
-        ${isProgramLog(item)?'<div id="e-ex-section"></div>':`<label class="field-label">Duration (min)</label>
-        <input type="number" id="e-dur" value="${item.duration}">`}
+        ${isProgramLog(item)?'<div id="e-ex-section"></div>':(item.steps!=null?`<label class="field-label">Steps</label>
+        <input type="number" id="e-steps" inputmode="numeric" value="${item.steps}">`:`<label class="field-label">Duration (min)</label>
+        <input type="number" id="e-dur" value="${item.duration}">`)}
         <label class="field-label">Notes</label>
         <textarea id="e-notes">${item.notes||''}</textarea>
         <button class="btn-primary" onclick="saveEdit()">✓ Save Changes</button>
@@ -1664,7 +1710,7 @@ function saveEdit(){
   } else if(editType==='workout'){
     data.workoutLogs=data.workoutLogs.map(x=>x.id===editId?{...x,
       date:normaliseDate(document.getElementById('e-date').value),
-      ...(isProgramLog(x)?{exercises:JSON.parse(JSON.stringify(editExercises))}:{duration:Number(document.getElementById('e-dur').value)||45}),
+      ...(isProgramLog(x)?{exercises:JSON.parse(JSON.stringify(editExercises))}:(x.steps!=null?{steps:Math.round(Number(document.getElementById('e-steps').value))||0}:{duration:Number(document.getElementById('e-dur').value)||45})),
       notes:document.getElementById('e-notes').value,
     }:x);
   } else if(editType==='weight'){
