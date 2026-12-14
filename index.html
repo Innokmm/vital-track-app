@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v16</title>
+<title>Vital Track v17</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -505,7 +505,7 @@ function restoreBackup(i){
 }
 
 // ── v7: AI nutrition via Gemini free tier (key stays in this browser) ──
-const NUTRI_SYS="You are a nutrition assistant. Estimate protein AND assess meal healthiness. Reply ONLY with valid JSON (no markdown): {\"grams\":12,\"breakdown\":[{\"item\":\"Oats 50g\",\"protein\":5}],\"note\":\"Rough estimate\",\"status\":\"healthy\",\"planNote\":\"Good choice\",\"tips\":\"\"}. Use status: healthy, unhealthy, or neutral. If unhealthy add short tips on how to improve. The person has slightly raised cholesterol, so judge healthiness with a heart-healthy diet in mind.";
+const NUTRI_SYS="You are a nutrition assistant. Estimate protein AND assess meal healthiness. Reply ONLY with valid JSON (no markdown): {\"status\":\"healthy\",\"grams\":12,\"breakdown\":[{\"item\":\"Oats 50g\",\"protein\":5}],\"note\":\"Rough estimate\",\"planNote\":\"Good choice\",\"tips\":\"\"}. Decide status FIRST, then write planNote so it agrees with status. Status rules: healthy = fits a heart-healthy diet (whole foods, lean protein, fruit, vegetables, fibre, plain yogurt, fish, legumes, nuts, wholegrains); small possible improvements do NOT make a meal unhealthy. neutral = acceptable but mixed, or fine only occasionally. unhealthy = clearly high in saturated fat, salt or sugar, deep-fried, processed meat, or highly refined. Tips: leave tips empty for healthy; give one short improvement tip only for neutral or unhealthy. planNote and status must never contradict each other. The person has slightly raised cholesterol, so judge with a heart-healthy diet in mind.";
 function geminiCfg(){try{return JSON.parse(localStorage.getItem('vt_gemini')||'null');}catch(e){return null;}}
 const GEM_BASE='https://generativelanguage.googleapis.com/v1beta/';
 async function geminiFetch(path,opts,key){
