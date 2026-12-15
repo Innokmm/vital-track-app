@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v18</title>
+<title>Vital Track v19</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -24,7 +24,7 @@
     --nav-h: 64px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; overscroll-behavior: none; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; }
   #app { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; position: relative; }
 
   /* Header */
@@ -1922,31 +1922,6 @@ function init(){
 }
 
 init();
-
-// ── v18: pull-down-to-refresh (the page scrolls inside #content, so the browser's own gesture can't work)
-(function(){
-  const c=document.getElementById('content'); if(!c) return;
-  const ind=document.createElement('div');
-  ind.style.cssText='position:fixed;left:50%;top:-44px;transform:translate(-50%,0);z-index:150;background:#1c1c24;color:#9ae6b4;border:1px solid #2f855a;border-radius:20px;padding:8px 16px;font-size:13px;pointer-events:none;opacity:0;transition:opacity .15s';
-  document.body.appendChild(ind);
-  const TRIGGER=80; let y0=null,pull=0,busy=false;
-  function reset(){ pull=0; y0=null; ind.style.transition='transform .2s, opacity .15s'; ind.style.transform='translate(-50%,0)'; ind.style.opacity='0'; }
-  c.addEventListener('touchstart',e=>{ if(busy||c.scrollTop>0||e.touches.length!==1){y0=null;return;} y0=e.touches[0].clientY; pull=0; ind.style.transition='none'; },{passive:true});
-  c.addEventListener('touchmove',e=>{
-    if(y0===null||busy) return;
-    const dy=e.touches[0].clientY-y0;
-    if(dy<=0||c.scrollTop>0){ pull=0; ind.style.opacity='0'; return; }
-    pull=Math.min(dy,130);
-    ind.textContent=pull>=TRIGGER?'↻ Release to refresh':'↓ Pull to refresh';
-    ind.style.opacity=String(Math.min(1,pull/50));
-    ind.style.transform='translate(-50%,'+(pull*0.9+30)+'px)';
-  },{passive:true});
-  c.addEventListener('touchend',()=>{
-    if(y0!==null&&pull>=TRIGGER&&!busy){ busy=true; ind.textContent='Refreshing…'; ind.style.opacity='1'; setTimeout(()=>location.reload(),150); }
-    else reset();
-  },{passive:true});
-  c.addEventListener('touchcancel',reset,{passive:true});
-})();
 </script>
 </body>
 </html>
