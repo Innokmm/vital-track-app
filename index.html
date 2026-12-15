@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v19</title>
+<title>Vital Track v20</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -1196,6 +1196,7 @@ function refreshCatPills(){
     >${c}${logged?' ✓':''}</button>`;
   }).join('');
 
+  renderSavedMeals(); // v20: suggestions must follow the auto-selected meal type
   // Disable/enable Log Meal button
   const logBtn = document.getElementById('log-meal-btn');
   if(logBtn){
