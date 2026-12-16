@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v20</title>
+<title>Vital Track v21</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -539,33 +539,68 @@ async function geminiErr(r){
   let t='';try{const j=await r.json();t=(j.error&&j.error.message)||'';}catch(e){}
   if(r.status===400&&/API key/i.test(t)) return 'Gemini rejected the key (check it was copied fully).';
   if(r.status===403) return 'Gemini refused access (403). '+t.slice(0,120);
-  if(r.status===429) return 'Gemini free limit reached for now (429). Try again later.';
+  if(r.status===429) return 'Gemini free limit reached (429)'+(t?': '+t.slice(0,140):'.');
+  if(r.status===503) return 'Gemini model is busy (503)'+(t?': '+t.slice(0,100):'.');
   return 'Gemini '+r.status+(t?': '+t.slice(0,160):'');
 }
-async function geminiCall(desc){
-  const c=geminiCfg();
-  let model=c.model||await geminiPickModel(c.key);
-  const mk=(think)=>{
-    const gc={responseMimeType:'application/json',temperature:0.2};
-    if(think){
-      if(/gemini-2\.5/.test(model)) gc.thinkingConfig={thinkingBudget:0};
-      else gc.thinkingConfig={thinkingLevel:'low'};
-    }
-    return JSON.stringify({systemInstruction:{parts:[{text:NUTRI_SYS}]},contents:[{role:'user',parts:[{text:'Meal: '+desc}]}],generationConfig:gc});
-  };
-  const post=(think)=>geminiFetch('models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json'},body:mk(think)},c.key);
+function geminiBody(model,desc,think){
+  const gc={responseMimeType:'application/json',temperature:0.2};
+  if(think){
+    if(/gemini-2\.5/.test(model)) gc.thinkingConfig={thinkingBudget:0};
+    else gc.thinkingConfig={thinkingLevel:'low'};
+  }
+  return JSON.stringify({systemInstruction:{parts:[{text:NUTRI_SYS}]},contents:[{role:'user',parts:[{text:'Meal: '+desc}]}],generationConfig:gc});
+}
+// One model, one request (plus a single retry without the thinking setting on HTTP 400).
+async function geminiOne(model,desc,key){
+  const post=(think)=>geminiFetch('models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json'},body:geminiBody(model,desc,think)},key);
   let r=await post(true);
   if(r.status===400){ const r2=await post(false); if(r2.ok) r=r2; }
-  if(!r.ok){
-    if(r.status===404&&c.model){ localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model:''})); }
-    throw new Error(await geminiErr(r));
-  }
-  if(!c.model) localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model}));
+  if(!r.ok){ const e=new Error(await geminiErr(r)); e.status=r.status; throw e; }
   const d=await r.json();
   const raw=(d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts||[]).map(x=>x.text||'').join('')||'{}';
   const p=JSON.parse(raw.replace(/```json|```/g,'').trim());
   if(p.grams===undefined) throw new Error('Unexpected reply from Gemini.');
   return p;
+}
+// v21: other free Gemini models to try when the main one is busy or out of free requests.
+async function geminiFallbackModels(key,primary){
+  const r=await geminiFetch('models?pageSize=200',{},key);
+  if(!r.ok) return [];
+  const j=await r.json();
+  const names=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
+  const ver=n=>parseFloat((n.match(/(\d+(?:\.\d+)?)/)||[0,0])[1]);
+  let pool=names.filter(n=>/flash/.test(n)&&!/(image|tts|live|audio|embedding|exp|thinking|robotics|computer|learnlm)/.test(n)&&!/-latest$/.test(n)&&n!==primary);
+  const stable=pool.filter(n=>!/preview/.test(n)); if(stable.length>=2) pool=stable;
+  const full=pool.filter(n=>!/lite/.test(n)).sort((a,b)=>ver(b)-ver(a));
+  const lite=pool.filter(n=>/lite/.test(n)).sort((a,b)=>ver(b)-ver(a));
+  // an "-latest" alias normally points at the newest full model, so trying that one again would use the same allowance
+  if(/-latest$/.test(primary)&&full.length) full.shift();
+  return full.concat(lite);
+}
+async function geminiCall(desc){
+  const c=geminiCfg();
+  const primary=c.model||await geminiPickModel(c.key);
+  const capacity=s=>s===429||s===503||s===500||s===404;
+  const tried=[]; let lastMsg='';
+  try{
+    const p=await geminiOne(primary,desc,c.key);
+    if(!c.model) localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model:primary}));
+    return p;
+  }catch(e){
+    if(!capacity(e.status)) throw e;
+    if(e.status===404&&c.model) localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model:''}));
+    tried.push(primary+' ('+e.status+')'); lastMsg=e.message;
+  }
+  let list=[]; try{ list=await geminiFallbackModels(c.key,primary); }catch(e){}
+  for(const m of list.slice(0,3)){
+    try{
+      const p=await geminiOne(m,desc,c.key);
+      p.note=((p.note||'')+' · answered by '+m).trim();
+      return p;
+    }catch(e){ tried.push(m+' ('+(e.status||'error')+')'); lastMsg=e.message; }
+  }
+  throw new Error('All free Gemini models are busy or out of free requests. Tried: '+tried.join(', ')+'. '+lastMsg);
 }
 async function anthropicCall(desc){
   const res=await fetchWithTimeout('https://api.anthropic.com/v1/messages',{
