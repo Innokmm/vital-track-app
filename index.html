@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v21</title>
+<title>Vital Track v22</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -508,21 +508,28 @@ function restoreBackup(i){
 const NUTRI_SYS="You are a nutrition assistant. Estimate protein AND assess meal healthiness. Reply ONLY with valid JSON (no markdown): {\"status\":\"healthy\",\"grams\":12,\"breakdown\":[{\"item\":\"Oats 50g\",\"protein\":5}],\"note\":\"Rough estimate\",\"planNote\":\"Good choice\",\"tips\":\"\"}. Decide status FIRST, then write planNote so it agrees with status. Status rules: healthy = fits a heart-healthy diet (whole foods, lean protein, fruit, vegetables, fibre, plain yogurt, fish, legumes, nuts, wholegrains); small possible improvements do NOT make a meal unhealthy. neutral = acceptable but mixed, or fine only occasionally. unhealthy = clearly high in saturated fat, salt or sugar, deep-fried, processed meat, or highly refined. Tips: leave tips empty for healthy; give one short improvement tip only for neutral or unhealthy. planNote and status must never contradict each other. The person has slightly raised cholesterol, so judge with a heart-healthy diet in mind.";
 function geminiCfg(){try{return JSON.parse(localStorage.getItem('vt_gemini')||'null');}catch(e){return null;}}
 const GEM_BASE='https://generativelanguage.googleapis.com/v1beta/';
+var GEM_TIMEOUTS={primary:30000,fallback:25000,total:80000,list:15000};
+// One request with a real cancel (AbortController) so a slow request stops instead of piling up.
+async function geminiReq(url,o,ms){
+  let ac=null; try{ ac=new AbortController(); o=Object.assign({},o,{signal:ac.signal}); }catch(e){ ac=null; }
+  let timer; const t=new Promise((_,rej)=>{ timer=setTimeout(()=>{ const err=new Error('Gemini did not answer within '+Math.round(ms/1000)+'s.'); err.timeout=true; rej(err); if(ac){try{ac.abort();}catch(e){}} },ms); });
+  try{ return await Promise.race([fetch(url,o),t]); } finally{ clearTimeout(timer); }
+}
 async function geminiFetch(path,opts,key){
-  const o=Object.assign({},opts||{}); delete o._retried;
-  o.headers=Object.assign({'x-goog-api-key':key},o.headers||{});
-  try{ return await fetchWithTimeout(GEM_BASE+path,o,45000); }
+  const ms=(opts&&opts._timeout)||45000;
+  const base=Object.assign({},opts||{}); delete base._timeout; delete base._retried;
+  const o=Object.assign({},base,{headers:Object.assign({'x-goog-api-key':key},base.headers||{})});
+  try{ return await geminiReq(GEM_BASE+path,o,ms); }
   catch(e){
-    if(/timed out/i.test(e.message||'')&&!opts._retried){ return await geminiFetch(path,Object.assign({},opts,{_retried:true}),key); }
+    if(e.timeout) throw e; // a timeout is handled by the caller (it tries another model), not retried here
     if(e instanceof TypeError||/Failed to fetch/i.test(e.message||'')){
-      const o2=Object.assign({},opts||{}); delete o2._retried; // retry with key in the URL
-      return await fetchWithTimeout(GEM_BASE+path+(path.includes('?')?'&':'?')+'key='+encodeURIComponent(key),o2,45000);
+      return await geminiReq(GEM_BASE+path+(path.includes('?')?'&':'?')+'key='+encodeURIComponent(key),base,ms); // retry with key in the URL
     }
     throw e;
   }
 }
 async function geminiPickModel(key){
-  const r=await geminiFetch('models?pageSize=200',{},key);
+  const r=await geminiFetch('models?pageSize=200',{_timeout:GEM_TIMEOUTS.list},key);
   if(!r.ok) throw new Error(await geminiErr(r));
   const j=await r.json();
   const names=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
@@ -552,8 +559,8 @@ function geminiBody(model,desc,think){
   return JSON.stringify({systemInstruction:{parts:[{text:NUTRI_SYS}]},contents:[{role:'user',parts:[{text:'Meal: '+desc}]}],generationConfig:gc});
 }
 // One model, one request (plus a single retry without the thinking setting on HTTP 400).
-async function geminiOne(model,desc,key){
-  const post=(think)=>geminiFetch('models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json'},body:geminiBody(model,desc,think)},key);
+async function geminiOne(model,desc,key,ms){
+  const post=(think)=>geminiFetch('models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json'},body:geminiBody(model,desc,think),_timeout:ms},key);
   let r=await post(true);
   if(r.status===400){ const r2=await post(false); if(r2.ok) r=r2; }
   if(!r.ok){ const e=new Error(await geminiErr(r)); e.status=r.status; throw e; }
@@ -565,7 +572,7 @@ async function geminiOne(model,desc,key){
 }
 // v21: other free Gemini models to try when the main one is busy or out of free requests.
 async function geminiFallbackModels(key,primary){
-  const r=await geminiFetch('models?pageSize=200',{},key);
+  const r=await geminiFetch('models?pageSize=200',{_timeout:GEM_TIMEOUTS.list},key);
   if(!r.ok) return [];
   const j=await r.json();
   const names=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
@@ -580,27 +587,30 @@ async function geminiFallbackModels(key,primary){
 }
 async function geminiCall(desc){
   const c=geminiCfg();
+  const T0=Date.now();
   const primary=c.model||await geminiPickModel(c.key);
-  const capacity=s=>s===429||s===503||s===500||s===404;
+  const capacity=e=>!!e&&(e.timeout||e.status===429||e.status===503||e.status===500||e.status===404);
+  const label=e=>e.timeout?'timed out':(e.status||'error');
   const tried=[]; let lastMsg='';
   try{
-    const p=await geminiOne(primary,desc,c.key);
+    const p=await geminiOne(primary,desc,c.key,GEM_TIMEOUTS.primary);
     if(!c.model) localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model:primary}));
     return p;
   }catch(e){
-    if(!capacity(e.status)) throw e;
+    if(!capacity(e)) throw e;
     if(e.status===404&&c.model) localStorage.setItem('vt_gemini',JSON.stringify({key:c.key,model:''}));
-    tried.push(primary+' ('+e.status+')'); lastMsg=e.message;
+    tried.push(primary+' ('+label(e)+')'); lastMsg=e.message;
   }
   let list=[]; try{ list=await geminiFallbackModels(c.key,primary); }catch(e){}
   for(const m of list.slice(0,3)){
+    if(Date.now()-T0>GEM_TIMEOUTS.total) break;
     try{
-      const p=await geminiOne(m,desc,c.key);
+      const p=await geminiOne(m,desc,c.key,GEM_TIMEOUTS.fallback);
       p.note=((p.note||'')+' · answered by '+m).trim();
       return p;
-    }catch(e){ tried.push(m+' ('+(e.status||'error')+')'); lastMsg=e.message; }
+    }catch(e){ tried.push(m+' ('+label(e)+')'); lastMsg=e.message; }
   }
-  throw new Error('All free Gemini models are busy or out of free requests. Tried: '+tried.join(', ')+'. '+lastMsg);
+  throw new Error('No free Gemini model answered. Tried: '+tried.join(', ')+'. '+lastMsg);
 }
 async function anthropicCall(desc){
   const res=await fetchWithTimeout('https://api.anthropic.com/v1/messages',{
