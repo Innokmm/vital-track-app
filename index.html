@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v23</title>
+<title>Vital Track v24</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -610,7 +610,7 @@ async function geminiCall(desc){
       return p;
     }catch(e){ tried.push(m+' ('+label(e)+')'); lastMsg=e.message; }
   }
-  throw new Error('No free Gemini model answered. Tried: '+tried.join(', ')+'. '+lastMsg);
+  const ce=new Error('No free Gemini model answered. Tried: '+tried.join(', ')+'. '+lastMsg); ce.capacity=true; throw ce;
 }
 async function anthropicCall(desc){
   const res=await fetchWithTimeout('https://api.anthropic.com/v1/messages',{
@@ -622,11 +622,103 @@ async function anthropicCall(desc){
   return JSON.parse(raw.replace(/```json|```/g,'').trim());
 }
 async function aiNutrition(desc){
-  const c=geminiCfg();
-  if(c&&c.key) return geminiCall(desc);
+  const c=geminiCfg(), g=groqCfg();
+  if(c&&c.key){
+    try{ return await geminiCall(desc); }
+    catch(e){
+      if(!(g&&g.key&&e.capacity)) throw e;
+      try{ return await groqCall(desc); }
+      catch(e2){ throw new Error(e.message+' Backup (Groq) also failed: '+e2.message); }
+    }
+  }
+  if(g&&g.key) return groqCall(desc);
   try{ return await anthropicCall(desc); }
   catch(e){ throw new Error('AI is not set up. Add your free Gemini key in the Debug tab (AI Assess card).'); }
 }
+// ── v24: Groq as a free backup when every Gemini model is busy ─────────────
+const GROQ_BASE='https://api.groq.com/openai/v1/';
+var GROQ_TIMEOUT=25000;
+function groqCfg(){try{return JSON.parse(localStorage.getItem('vt_groq')||'null');}catch(e){return null;}}
+async function groqFetch(path,opts,key,ms){
+  ms=ms||GROQ_TIMEOUT;
+  const o=Object.assign({},opts||{}); o.headers=Object.assign({'Authorization':'Bearer '+key},o.headers||{});
+  try{ return await geminiReq(GROQ_BASE+path,o,ms); }
+  catch(e){
+    if(e.timeout){ e.message='Groq did not answer within '+Math.round(ms/1000)+'s.'; throw e; }
+    if(e instanceof TypeError||/Failed to fetch/i.test(e.message||'')){ const er=new Error('Groq could not be reached from this page (blocked by the browser, CORS, or no network).'); er.blocked=true; throw er; }
+    throw e;
+  }
+}
+async function groqErr(r){
+  let t='';try{const j=await r.json();t=(j.error&&j.error.message)||'';}catch(e){}
+  if(r.status===401) return 'Groq rejected the key (401). Check it was copied fully.';
+  if(r.status===429) return 'Groq free limit reached (429)'+(t?': '+t.slice(0,140):'.');
+  return 'Groq '+r.status+(t?': '+t.slice(0,160):'');
+}
+async function groqModels(key){
+  const prefer=['openai/gpt-oss-120b','openai/gpt-oss-20b','qwen/qwen3.8-27b'];
+  const r=await groqFetch('models',{},key,15000);
+  if(!r.ok){ const e=new Error(await groqErr(r)); e.status=r.status; throw e; }
+  const ids=((await r.json()).data||[]).map(m=>m.id);
+  let list=prefer.filter(m=>ids.includes(m));
+  if(!list.length) list=ids.filter(n=>/gpt-oss|qwen|llama/.test(n)&&!/(whisper|guard|safeguard|orpheus|compound|tts|embed)/.test(n)).slice(0,3);
+  return list;
+}
+async function groqOne(model,desc,key){
+  const mk=(strict)=>{
+    const b={model,messages:[{role:'system',content:NUTRI_SYS},{role:'user',content:'Meal: '+desc}],temperature:0.2};
+    if(strict){ b.response_format={type:'json_object'}; if(/gpt-oss/.test(model)) b.reasoning_effort='low'; }
+    return {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)};
+  };
+  let r=await groqFetch('chat/completions',mk(true),key);
+  if(r.status===400){ const r2=await groqFetch('chat/completions',mk(false),key); if(r2.ok) r=r2; }
+  if(!r.ok){ const e=new Error(await groqErr(r)); e.status=r.status; throw e; }
+  const d=await r.json();
+  let raw=(d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content)||'';
+  raw=raw.replace(/<think>[\s\S]*?<\/think>/g,'').replace(/```json|```/g,'').trim();
+  let p; try{ p=JSON.parse(raw); }catch(e){ const m=raw.match(/\{[\s\S]*\}/); if(!m) throw new Error('Unexpected reply from Groq.'); p=JSON.parse(m[0]); }
+  if(p.grams===undefined) throw new Error('Unexpected reply from Groq.');
+  return p;
+}
+async function groqCall(desc){
+  const g=groqCfg(); if(!g||!g.key) throw new Error('Groq key not set.');
+  const models=await groqModels(g.key);
+  if(!models.length) throw new Error('Groq lists no usable model for this key.');
+  const tried=[]; let last='';
+  for(const m of models.slice(0,3)){
+    try{ const p=await groqOne(m,desc,g.key); p.note=((p.note||'')+' · answered by Groq '+m).trim(); return p; }
+    catch(e){
+      tried.push(m+' ('+(e.timeout?'timed out':(e.status||'error'))+')'); last=e.message;
+      if(e.status===401||e.blocked) break; // another model will not help
+    }
+  }
+  throw new Error('Groq failed. Tried: '+tried.join(', ')+'. '+last);
+}
+function groqCardHTML(){
+  const g=groqCfg();
+  return `<div style="border-top:1px solid #2a2a33;margin-top:16px;padding-top:14px">`+
+   `<div style="font-size:12px;color:#888;margin-bottom:8px">Backup AI (Groq, free): used only when every Gemini model is busy. Only the meal text is sent. Do not add a payment method.</div>`+
+   `<label class="field-label">Groq API key ${g&&g.key?'(saved ✓ — leave empty to keep)':''}</label>`+
+   `<input type="password" id="groq-key" placeholder="gsk_…" autocomplete="off">`+
+   `<button class="btn-primary" style="margin-top:10px" onclick="saveGroq()">Save &amp; test Groq</button>`+
+   (g&&g.key?`<button class="btn-primary" style="margin-top:8px;background:#333;color:#ddd" onclick="removeGroq()">Remove Groq key from this device</button>`:'')+
+   `<div id="groq-msg" style="font-size:12px;color:#888;margin-top:8px"></div></div>`;
+}
+async function saveGroq(){
+  const old=groqCfg();
+  const key=document.getElementById('groq-key').value.trim()||(old&&old.key)||'';
+  const msg=document.getElementById('groq-msg');
+  if(!key){ msg.textContent='Paste your Groq key first.'; return; }
+  localStorage.setItem('vt_groq',JSON.stringify({key}));
+  msg.style.color='#888'; msg.textContent='Testing…';
+  const t0=Date.now();
+  try{
+    const p=await groqCall('Bowl of oatmeal with berries');
+    renderAiCard(); const m=document.getElementById('groq-msg'); m.style.color='#4ade80';
+    m.textContent='✓ Works ('+((Date.now()-t0)/1000).toFixed(1)+'s). '+(p.note||'')+' · test meal ≈ '+p.grams+'g protein';
+  }catch(e){ msg.style.color='#f87171'; msg.textContent='Failed: '+(e.message||e); }
+}
+function removeGroq(){ localStorage.removeItem('vt_groq'); renderAiCard(); }
 function renderAiCard(){
   const el=document.getElementById('ai-settings'); if(!el) return;
   const c=geminiCfg();
@@ -637,7 +729,7 @@ function renderAiCard(){
    `<button class="btn-primary" style="margin-top:10px" onclick="saveGemini()">Save &amp; test</button>`+
    (c&&c.key?`<button class="btn-primary" style="margin-top:8px;background:#333;color:#ddd" onclick="removeGemini()">Remove key from this device</button>`:'')+
    `<div id="gem-msg" style="font-size:12px;color:#888;margin-top:8px">${c&&c.model?'Model: '+c.model:''}</div>`+
-   (c&&c.key?`<button class="btn-primary" style="margin-top:12px;background:#333;color:#ddd" onclick="runGeminiDiag()">🔬 Run AI diagnostics (~7 free requests)</button><pre id="gem-diag" style="font-size:11px;color:#9ae6b4;white-space:pre-wrap;margin-top:8px"></pre>`:'');
+   (c&&c.key?`<button class="btn-primary" style="margin-top:12px;background:#333;color:#ddd" onclick="runGeminiDiag()">🔬 Run AI diagnostics (~7 free requests)</button><pre id="gem-diag" style="font-size:11px;color:#9ae6b4;white-space:pre-wrap;margin-top:8px"></pre>`:'')+groqCardHTML();
 }
 async function runGeminiDiag(){
   const out=document.getElementById('gem-diag'); const c=geminiCfg();
