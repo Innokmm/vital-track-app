@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v22</title>
+<title>Vital Track v23</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -636,7 +636,34 @@ function renderAiCard(){
    `<input type="password" id="gem-key" placeholder="AIza…" autocomplete="off">`+
    `<button class="btn-primary" style="margin-top:10px" onclick="saveGemini()">Save &amp; test</button>`+
    (c&&c.key?`<button class="btn-primary" style="margin-top:8px;background:#333;color:#ddd" onclick="removeGemini()">Remove key from this device</button>`:'')+
-   `<div id="gem-msg" style="font-size:12px;color:#888;margin-top:8px">${c&&c.model?'Model: '+c.model:''}</div>`;
+   `<div id="gem-msg" style="font-size:12px;color:#888;margin-top:8px">${c&&c.model?'Model: '+c.model:''}</div>`+
+   (c&&c.key?`<button class="btn-primary" style="margin-top:12px;background:#333;color:#ddd" onclick="runGeminiDiag()">🔬 Run AI diagnostics (~7 free requests)</button><pre id="gem-diag" style="font-size:11px;color:#9ae6b4;white-space:pre-wrap;margin-top:8px"></pre>`:'');
+}
+async function runGeminiDiag(){
+  const out=document.getElementById('gem-diag'); const c=geminiCfg();
+  if(!c||!c.key){ out.textContent='Add the key first.'; return; }
+  const log=t=>{ out.textContent+=t+'\n'; };
+  out.textContent='Running… takes up to about 2 minutes. Keep this screen open.\n';
+  const timed=async(label,path,opts)=>{
+    const t0=Date.now(), sec=()=>((Date.now()-t0)/1000).toFixed(1)+'s';
+    try{
+      const r=await geminiFetch(path,Object.assign({_timeout:20000},opts),c.key);
+      let body=''; try{ body=(await r.text()).replace(/\s+/g,' ').slice(0,120); }catch(e){}
+      log(label+' → HTTP '+r.status+' in '+sec()+(r.ok?'':' · '+body));
+    }catch(e){ log(label+' → '+(e.timeout?'NO ANSWER in 20s':e.message)+' ('+sec()+')'); }
+  };
+  log('Online: '+navigator.onLine+' · version '+APP_VERSION);
+  await timed('List models','models?pageSize=200',{});
+  const primary=c.model||'gemini-flash-latest';
+  let fb=[]; try{ fb=await geminiFallbackModels(c.key,primary); }catch(e){}
+  const mini=think=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:'Reply with the word OK'}]}],generationConfig:Object.assign({temperature:0.2},think?{thinkingConfig:{thinkingLevel:think}}:{})})});
+  const gp=m=>'models/'+m+':generateContent';
+  await timed(primary+' · tiny, default thinking',gp(primary),mini(null));
+  await timed(primary+' · tiny, thinking low',gp(primary),mini('low'));
+  await timed(primary+' · tiny, thinking minimal',gp(primary),mini('minimal'));
+  for(const m of fb.slice(0,2)) await timed(m+' · tiny, default thinking',gp(m),mini(null));
+  await timed(primary+' · real meal request',gp(primary),{method:'POST',headers:{'Content-Type':'application/json'},body:geminiBody(primary,'Vegetable salad with toast',true)});
+  log('Done. Please screenshot this.');
 }
 async function saveGemini(){
   const old=geminiCfg();
