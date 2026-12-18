@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v24</title>
+<title>Vital Track v25</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -623,21 +623,23 @@ async function anthropicCall(desc){
 }
 async function aiNutrition(desc){
   const c=geminiCfg(), g=groqCfg();
-  if(c&&c.key){
-    try{ return await geminiCall(desc); }
+  const hasGem=!!(c&&c.key), hasGroq=!!(g&&g.key);
+  // v25: Groq first (fast), Gemini as the backup
+  if(hasGroq){
+    try{ return await groqCall(desc); }
     catch(e){
-      if(!(g&&g.key&&e.capacity)) throw e;
-      try{ return await groqCall(desc); }
-      catch(e2){ throw new Error(e.message+' Backup (Groq) also failed: '+e2.message); }
+      if(!hasGem) throw e;
+      try{ const p=await geminiCall(desc); p.note=((p.note||'')+' · Groq was unavailable, answered by Gemini').trim(); return p; }
+      catch(e2){ throw new Error(e.message+' Backup (Gemini) also failed: '+e2.message); }
     }
   }
-  if(g&&g.key) return groqCall(desc);
+  if(hasGem) return geminiCall(desc);
   try{ return await anthropicCall(desc); }
-  catch(e){ throw new Error('AI is not set up. Add your free Gemini key in the Debug tab (AI Assess card).'); }
+  catch(e){ throw new Error('AI is not set up. Add your free Groq or Gemini key in the Debug tab (AI Assess card).'); }
 }
 // ── v24: Groq as a free backup when every Gemini model is busy ─────────────
 const GROQ_BASE='https://api.groq.com/openai/v1/';
-var GROQ_TIMEOUT=25000;
+var GROQ_TIMEOUT=12000; // Groq normally answers in 1-3 s, so a short limit is enough
 function groqCfg(){try{return JSON.parse(localStorage.getItem('vt_groq')||'null');}catch(e){return null;}}
 async function groqFetch(path,opts,key,ms){
   ms=ms||GROQ_TIMEOUT;
@@ -657,7 +659,7 @@ async function groqErr(r){
 }
 async function groqModels(key){
   const prefer=['openai/gpt-oss-120b','openai/gpt-oss-20b','qwen/qwen3.8-27b'];
-  const r=await groqFetch('models',{},key,15000);
+  const r=await groqFetch('models',{},key,8000);
   if(!r.ok){ const e=new Error(await groqErr(r)); e.status=r.status; throw e; }
   const ids=((await r.json()).data||[]).map(m=>m.id);
   let list=prefer.filter(m=>ids.includes(m));
@@ -697,7 +699,7 @@ async function groqCall(desc){
 function groqCardHTML(){
   const g=groqCfg();
   return `<div style="border-top:1px solid #2a2a33;margin-top:16px;padding-top:14px">`+
-   `<div style="font-size:12px;color:#888;margin-bottom:8px">Backup AI (Groq, free): used only when every Gemini model is busy. Only the meal text is sent. Do not add a payment method.</div>`+
+   `<div style="font-size:12px;color:#888;margin-bottom:8px">Groq (free) is tried first by AI Assess. If it fails, the Gemini key above is used as the backup. Only the meal text is sent. Do not add a payment method.</div>`+
    `<label class="field-label">Groq API key ${g&&g.key?'(saved ✓ — leave empty to keep)':''}</label>`+
    `<input type="password" id="groq-key" placeholder="gsk_…" autocomplete="off">`+
    `<button class="btn-primary" style="margin-top:10px" onclick="saveGroq()">Save &amp; test Groq</button>`+
@@ -723,7 +725,7 @@ function renderAiCard(){
   const el=document.getElementById('ai-settings'); if(!el) return;
   const c=geminiCfg();
   el.innerHTML=
-   `<div style="font-size:12px;color:#888;margin-bottom:8px">AI Assess uses Google's free Gemini API. Only the meal text is sent. The key stays in this browser. Do not enable billing on the key's Google project.</div>`+
+   `<div style="font-size:12px;color:#888;margin-bottom:8px">Gemini (free) is the backup for AI Assess when Groq is unavailable, or the main AI if no Groq key is set. Only the meal text is sent. The key stays in this browser. Do not enable billing on the key's Google project.</div>`+
    `<label class="field-label">Gemini API key ${c&&c.key?'(saved ✓ — leave empty to keep)':''}</label>`+
    `<input type="password" id="gem-key" placeholder="AIza…" autocomplete="off">`+
    `<button class="btn-primary" style="margin-top:10px" onclick="saveGemini()">Save &amp; test</button>`+
