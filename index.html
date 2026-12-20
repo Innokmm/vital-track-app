@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v30</title>
+<title>Vital Track v31</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -1135,23 +1135,66 @@ function showPage(id, btn) {
 function stepsCache(){try{return JSON.parse(localStorage.getItem('vt_steps')||'{}');}catch(e){return{};}}
 function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function stepsCfg(){try{return JSON.parse(localStorage.getItem('vt_stepsrc')||'null');}catch(e){return null;}}
+// ── v31: walk & cycle backup -> normal cardio workout logs ──
+async function ghRaw(c,path){
+  const r=await fetchWithTimeout('https://api.github.com/repos/'+c.repo+'/contents/'+path,{cache:'no-store',headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github.raw+json'}},15000);
+  if(r.status===404) return null;
+  if(!r.ok) throw new Error(await ghErr(r));
+  return r.text();
+}
+async function ghMonths(c,dir){
+  const r=await fetchWithTimeout('https://api.github.com/repos/'+c.repo+'/contents/'+dir,{cache:'no-store',headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github+json'}},15000);
+  if(r.status===404) return [];
+  if(!r.ok) throw new Error(await ghErr(r));
+  return (await r.json()).map(f=>(String(f.name).match(/^(\d{4}-\d\d)\.csv$/)||[])[1]).filter(Boolean);
+}
+function importCardio(days,rides){
+  if(!Array.isArray(data.deleted)) data.deleted=[];
+  const dead=id=>data.deleted.some(d=>d.t==='workout'&&String(d.id)===String(id));
+  const todayS=ymd(new Date());
+  let added=0,updated=0;
+  Object.keys(days).sort().forEach(date=>{
+    const steps=days[date]; if(date>=todayS||!(steps>0)) return;
+    const id=4e15+Number(date.replace(/-/g,'')); if(dead(id)) return;
+    const ex=data.workoutLogs.find(x=>x.id===id);
+    if(!ex){ data.workoutLogs.push({id,date,type:'Hike/Cardio',icon:'🥾',notes:'Imported from walk & cycle app',steps:steps,exercises:[],auto:true}); added++; }
+    else if(ex.auto&&!ex.edited&&ex.steps!==steps){ ex.steps=steps; updated++; }
+  });
+  rides.forEach(r=>{
+    const id=5e15+r.startMs; if(dead(id)) return;
+    const ex=data.workoutLogs.find(x=>x.id===id);
+    const dur=Math.max(1,Math.round(r.durMin));
+    const notes=r.km.toFixed(1)+' km · avg '+r.kmh.toFixed(1)+' km/h · imported from walk & cycle app';
+    if(!ex){ data.workoutLogs.push({id,date:r.date,type:'Cycling',icon:'🚴',notes,duration:dur,exercises:[],auto:true}); added++; }
+    else if(ex.auto&&!ex.edited&&(ex.duration!==dur||ex.notes!==notes)){ ex.duration=dur; ex.notes=notes; updated++; }
+  });
+  if(added||updated){ save(); try{renderHistory();renderDashboard();}catch(e){} }
+  return {added,updated};
+}
 async function loadSteps(){
   const sc=stepsCfg(); const c=(sc&&sc.repo&&sc.token)?sc:ghCfg(); if(!c||!c.token||!c.repo) return;
-  const now=new Date(), months=[];
-  for(let i=0;i<2;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1); months.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));}
-  const cache=stepsCache(); let found=0, err='';
-  for(const m of months){
+  const now=new Date(); const mset=new Set(); let err='';
+  for(let i=0;i<2;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1); mset.add(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));}
+  const full=localStorage.getItem('vt_imp_full')!==c.repo;
+  if(full){ try{ (await ghMonths(c,'steps')).forEach(m=>mset.add(m)); (await ghMonths(c,'rides')).forEach(m=>mset.add(m)); }catch(e){err=e.message;} }
+  const cache=stepsCache(); const days={}; const rides=[]; let found=0;
+  for(const m of Array.from(mset).sort()){
     try{
-      const r=await fetchWithTimeout('https://api.github.com/repos/'+c.repo+'/contents/steps/'+m+'.csv',{cache:'no-store',headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github.raw+json'}},15000);
-      if(r.status===404) continue;
-      if(!r.ok){err=await ghErr(r);continue;}
-      const txt=await r.text();
-      txt.split(/\r?\n/).slice(1).forEach(line=>{const p=line.split(','); if(/^\d{4}-\d\d-\d\d$/.test(p[0])&&p[1]&&!isNaN(+p[1])){cache[p[0]]=+p[1];found++;}});
+      const t1=await ghRaw(c,'steps/'+m+'.csv');
+      if(t1) t1.split(/\r?\n/).slice(1).forEach(line=>{const p=line.split(','); if(/^\d{4}-\d\d-\d\d$/.test(p[0])&&p[1]&&!isNaN(+p[1])){cache[p[0]]=+p[1];days[p[0]]=+p[1];found++;}});
+      const t2=await ghRaw(c,'rides/'+m+'.csv');
+      if(t2) t2.split(/\r?\n/).slice(1).forEach(line=>{
+        const p=line.split(','); const ms=Number(p[0]);
+        if(ms>0&&p[3]&&/^\d{4}-\d\d-\d\d/.test(p[3])&&!isNaN(+p[5])&&!isNaN(+p[4])) rides.push({startMs:ms,date:p[3].slice(0,10),durMin:+p[4],km:+p[5],kmh:+p[6]||0});
+      });
     }catch(e){err=e.message;}
   }
   localStorage.setItem('vt_steps',JSON.stringify(cache));
-  localStorage.setItem('vt_steps_msg',err?('Steps: '+err):(found?('Steps loaded '+new Date().toLocaleTimeString()):'No steps files found in '+c.repo+'/steps/ yet'));
-  try{renderDashboard();updateDebug();}catch(e){}
+  let res={added:0,updated:0};
+  if(found||rides.length) res=importCardio(days,rides);
+  if(full&&!err&&(found||rides.length)) localStorage.setItem('vt_imp_full',c.repo);
+  localStorage.setItem('vt_steps_msg',err?('Steps: '+err):(found||rides.length?('Loaded '+new Date().toLocaleTimeString()+' · '+Object.keys(days).length+' days, '+rides.length+' rides · '+res.added+' new, '+res.updated+' updated'):'No steps files found in '+c.repo+'/steps/ yet'));
+  try{renderDashboard();updateDebug();renderStepsCard();}catch(e){}
 }
 
 function renderStepsCard(){
@@ -1206,7 +1249,7 @@ function coachPayload(){
   const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
   const from=iso(new Date(now.getTime()-6*864e5));
   const meals=data.mealLogs.filter(x=>normaliseDate(x.date)>=from).map(x=>`${normaliseDate(x.date)} ${x.category}: ${String(x.description).slice(0,80)} [${x.mealStatus||'not assessed'}${x.protein>0?', '+x.protein+' g protein':''}]`);
-  const wk=data.workoutLogs.filter(x=>normaliseDate(x.date)>=from).map(x=>`${normaliseDate(x.date)} ${x.type}`);
+  const wk=data.workoutLogs.filter(x=>!x.auto&&normaliseDate(x.date)>=from).map(x=>`${normaliseDate(x.date)} ${x.type}`);
   const st=stepsSummary();
   return 'MODE: '+m.mode+'\nAge: '+(m.age||'unknown')+', height '+data.profile.height+' cm, weight '+m.w+' kg (target '+m.target+' kg), body fat '+(m.bf!==null?m.bf+'%':'unknown')+
     '\nSteps: '+(st&&st.avg!==null?'7-day average '+st.avg+' per day':'no data')+
@@ -1286,7 +1329,7 @@ function renderCoach(){
   const now=new Date(); const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
   const from=iso(new Date(now.getTime()-6*864e5));
   const ml=data.mealLogs.filter(m=>normaliseDate(m.date)>=from);
-  const wl=data.workoutLogs.filter(w=>normaliseDate(w.date)>=from);
+  const wl=data.workoutLogs.filter(w=>!w.auto&&normaliseDate(w.date)>=from);
   const days=new Set(ml.map(m=>normaliseDate(m.date))).size;
   const unh=ml.filter(m=>m.mealStatus==='unhealthy'), hea=ml.filter(m=>m.mealStatus==='healthy');
   const prot=ml.filter(m=>m.protein>0);
@@ -1335,9 +1378,10 @@ function renderDashboard(){
   const lastLog=weightLogs.length?weightLogs[weightLogs.length-1]:null;
   const lastW=lastLog?lastLog.weight:profile.weight;
   const lastBF=lastLog?.bodyFat||null;
-  const week=workoutLogs.filter(l=>(new Date()-new Date(l.date))/86400000<=7).length;
-  const month=workoutLogs.filter(l=>{const d=new Date(l.date),n=new Date();return d.getMonth()===n.getMonth()&&d.getFullYear()===n.getFullYear();}).length;
-  const streak=calcStreak(workoutLogs);
+  const wlog=workoutLogs.filter(l=>!l.auto);
+  const week=wlog.filter(l=>(new Date()-new Date(l.date))/86400000<=7).length;
+  const month=wlog.filter(l=>{const d=new Date(l.date),n=new Date();return d.getMonth()===n.getMonth()&&d.getFullYear()===n.getFullYear();}).length;
+  const streak=calcStreak(wlog);
   document.getElementById('greeting').textContent=`Good ${timeOfDay()},`;
   document.getElementById('greeting-name').textContent=`${profile.name||'Athlete'} 👋`;
   const stats=[
@@ -2154,6 +2198,7 @@ function saveEdit(){
       date:normaliseDate(document.getElementById('e-date').value),
       ...(isProgramLog(x)?{exercises:JSON.parse(JSON.stringify(editExercises))}:(x.steps!=null?{steps:Math.round(Number(document.getElementById('e-steps').value))||0}:{duration:Number(document.getElementById('e-dur').value)||45})),
       notes:document.getElementById('e-notes').value,
+      ...(x.auto?{edited:true}:{}),
     }:x);
   } else if(editType==='weight'){
     const bf=parseFloat(document.getElementById('e-bf').value);
