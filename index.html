@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v26</title>
+<title>Vital Track v27</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -203,6 +203,7 @@
       </div>
       <div id="weight-today"></div>
       <div class="stats-grid" id="stats-grid"></div>
+      <div class="card" id="coach-card"></div>
       <div class="card">
         <div class="card-title">📋 Your Plan</div>
         <div class="plan-row"><div class="plan-dot"></div>Gym 2–3× per week (Workout A or B)</div>
@@ -1104,7 +1105,7 @@ function updateWeightChip(){
   const card=document.getElementById('weight-today');
   if(card){
     card.innerHTML=l
-      ?`<div class="card" style="border-color:#1f5a36;display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:14px"><div style="font-size:24px">✅</div><div style="flex:1"><div style="font-size:14px;font-weight:700;color:#4ade80">Weight logged today</div><div style="font-size:12px;color:#888">${l.weight} kg${l.bodyFat?' · body fat '+l.bodyFat+'%':''}</div></div></div>`
+      ?`<div class="card" style="border-color:#1f5a36;display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:14px"><div style="font-size:24px">✅</div><div style="flex:1"><div style="font-size:14px;font-weight:700;color:#4ade80">Weight logged today${(weightDupMap()[normaliseDate(l.date)]||0)>1?' <span style="color:#fbbf24">· ⚠ '+weightDupMap()[normaliseDate(l.date)]+' entries</span>':''}</div><div style="font-size:12px;color:#888">${l.weight} kg${l.bodyFat?' · body fat '+l.bodyFat+'%':''}</div></div></div>`
       :`<div class="card" onclick="goLogWeight()" style="border-color:#6b5314;display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:14px;cursor:pointer"><div style="font-size:24px">⚖️</div><div style="flex:1"><div style="font-size:14px;font-weight:700;color:#fbbf24">Weight not logged today</div><div style="font-size:12px;color:#888">Tap to log it</div></div><div style="color:#fbbf24;font-size:18px">›</div></div>`;
   }
 }
@@ -1123,7 +1124,48 @@ function showPage(id, btn) {
 }
 
 // ── Dashboard ─────────────────────────────────────────────────────
+
+function renderCoach(){
+  const el=document.getElementById('coach-card'); if(!el)return;
+  const now=new Date(); const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const from=iso(new Date(now.getTime()-6*864e5));
+  const ml=data.mealLogs.filter(m=>normaliseDate(m.date)>=from);
+  const wl=data.workoutLogs.filter(w=>normaliseDate(w.date)>=from);
+  const days=new Set(ml.map(m=>normaliseDate(m.date))).size;
+  const unh=ml.filter(m=>m.mealStatus==='unhealthy'), hea=ml.filter(m=>m.mealStatus==='healthy');
+  const prot=ml.filter(m=>m.protein>0);
+  const byDay={}; prot.forEach(m=>{const d=normaliseDate(m.date); byDay[d]=(byDay[d]||0)+Number(m.protein);});
+  const cnt={}; ml.forEach(m=>{const d=normaliseDate(m.date); cnt[d]=(cnt[d]||0)+1;});
+  const pd=Object.keys(byDay).filter(d=>cnt[d]>=3).map(d=>byDay[d]); const avgP=pd.length?Math.round(pd.reduce((a,b)=>a+b,0)/pd.length):0;
+  const snacks=ml.filter(m=>m.category==='Snack').length;
+  // body-fat trend, last ~30 days
+  const bf=data.weightLogs.filter(l=>l.bodyFat).slice().sort((a,b)=>normaliseDate(a.date).localeCompare(normaliseDate(b.date)));
+  let bfLine='';
+  if(bf.length>=2){
+    const last=bf[bf.length-1], cut=iso(new Date(now.getTime()-30*864e5));
+    const ref=bf.find(l=>normaliseDate(l.date)>=cut&&l!==last)||bf[bf.length-2];
+    const d=Math.round((last.bodyFat-ref.bodyFat)*10)/10;
+    bfLine=d<0?`Body fat is down ${Math.abs(d)} points since ${fmt(ref.date)}. Keep going.`:d>0?`Body fat is up ${d} points since ${fmt(ref.date)}. The tips below target this.`:`Body fat is flat since ${fmt(ref.date)}.`;
+  }
+  const tips=[];
+  if(wl.length<2) tips.push(`🏋️ ${wl.length} workout${wl.length===1?'':'s'} in the last 7 days. Aim for 2–3: strength training protects muscle while fat comes down.`);
+  else tips.push(`🏋️ ${wl.length} workouts this week. Good. Add a weekend hike or a 30–40 min walk on a rest day for extra fat burn.`);
+  if(days<4) tips.push(`📝 Meals logged on only ${days} of the last 7 days. Logging more gives better suggestions.`);
+  if(unh.length>=2){
+    const ex=unh.slice(-2).map(m=>`"${String(m.description).slice(0,40)}"`).join(' and ');
+    tips.push(`⚠️ ${unh.length} unhealthy meals this week (e.g. ${ex}). Swap one for a grilled fish or chicken, vegetables and a whole grain.`);
+  } else if(hea.length>=ml.length*0.7 && ml.length>=4) tips.push(`✅ ${hea.length} of ${ml.length} meals were healthy. Keep this up.`);
+  if(avgP && avgP<100) tips.push(`💪 Average protein ${avgP} g on days with 3+ meals logged. A rough guide for building muscle is about 110 g (1.6 g per kg). Try Greek yogurt, eggs, fish, chicken, lentils or tofu.`);
+  if(snacks>=5) tips.push(`🍪 ${snacks} snacks this week. Swap some for fruit, nuts (a small handful) or yogurt.`);
+  tips.push(`🥬 Fibre and unsaturated fats help both fat loss and cholesterol: oats, beans, salmon, olive oil, vegetables.`);
+  el.innerHTML=`<div class="card-title">🎯 Fat-loss coach · last 7 days</div>
+    ${bfLine?`<div style="font-size:13px;color:#34d399;font-weight:700;margin-bottom:8px">${bfLine}</div>`:''}
+    ${tips.slice(0,4).map(t=>`<div style="font-size:13px;color:#ccc;line-height:1.5;margin-bottom:8px">${t}</div>`).join('')}
+    <div style="font-size:11px;color:#666;margin-top:4px">General guidance from your logs, not medical advice.</div>`;
+}
+
 function renderDashboard(){
+  renderCoach();
   updateWeightChip();
   const {profile,workoutLogs,weightLogs}=data;
   const lastLog=weightLogs.length?weightLogs[weightLogs.length-1]:null;
@@ -1648,7 +1690,9 @@ function renderIndicators(){
     let tLogs=allW;
     if(days){const cut=new Date(Date.now()-days*864e5); const cs=cut.getFullYear()+'-'+String(cut.getMonth()+1).padStart(2,'0')+'-'+String(cut.getDate()).padStart(2,'0'); tLogs=allW.filter(l=>String(l.date)>=cs);}
     const pills=[['30d','30 days'],['90d','3 months'],['1y','1 year'],['all','All']].map(([k,t])=>`<button class="pill${k===trendRange?' active':''}" onclick="setTrendRange('${k}')">${t}</button>`).join('');
+    const dm=weightDupMap(); const dupDates=Object.keys(dm).filter(k=>dm[k]>1);
     let th=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px">${pills}</div>`;
+    if(dupDates.length) th+=`<div style="font-size:12px;color:#fbbf24;background:#3a2f0b;border:1px solid #6b5314;border-radius:10px;padding:8px 10px;margin-top:8px">⚠ ${dupDates.length} date${dupDates.length>1?'s have':' has'} more than one weight/fat entry (${dupDates.slice(-3).map(d=>fmt(d)).join(', ')}${dupDates.length>3?', …':''}). Marked ⚠ in All values. Delete extras in History → Weight.</div>`;
     const a=renderSVGTrend(tLogs,'weight','#a78bfa','Weight (kg)');
     const bfLogs=tLogs.filter(l=>l.bodyFat);
     const b=bfLogs.length>=2?renderSVGTrend(bfLogs,'bodyFat','#34d399','Body Fat (%)'):'';
@@ -1681,7 +1725,8 @@ function renderSVGTrend(logs,field,color,label){
   const rows=pts0.map((p,i)=>{
     const prev=i>0?pts0[i-1].v:null;
     const dlt=prev===null?'':(()=>{const x=Math.round((p.v-prev)*10)/10; return x===0?'0':(x>0?'+':'')+x;})();
-    return `<tr><td>${fmt(p.d)}</td><td style="text-align:right;font-weight:600;color:${color}">${f1(p.v)}${unit}</td><td style="text-align:right;color:#888">${dlt}</td></tr>`;
+    const dn=weightDupMap()[normaliseDate(p.d)]>1?' <span style="color:#fbbf24" title="more than one entry this date">⚠</span>':'';
+    return `<tr><td>${fmt(p.d)}${dn}</td><td style="text-align:right;font-weight:600;color:${color}">${f1(p.v)}${unit}</td><td style="text-align:right;color:#888">${dlt}</td></tr>`;
   }).reverse().join('');
   return `<div class="trend-wrap">
     <div class="trend-label">${label}</div>
@@ -1729,6 +1774,15 @@ function setHistView(v,btn){
   renderHistory();
 }
 
+// ── v27: duplicate-date detection + home coach ──
+function weightDupMap(){
+  const m={}; data.weightLogs.forEach(l=>{const d=normaliseDate(l.date); m[d]=(m[d]||0)+1;});
+  return m;
+}
+function dupBadge(date,dm){
+  const n=dm[normaliseDate(date)]||0;
+  return n>1?`<span style="font-size:11px;font-weight:700;color:#fbbf24;background:#3a2f0b;border:1px solid #6b5314;border-radius:8px;padding:2px 7px">⚠ ${n} entries this date</span>`:'';
+}
 function renderHistory(){
   const el=document.getElementById('history-content');
   if(histView==='workouts'){
@@ -1772,12 +1826,13 @@ function renderHistory(){
         </div>
       </div>`).join('');
   } else {
-    const we=[...data.weightLogs].reverse();
+    const we=[...data.weightLogs].reverse(); const dm=weightDupMap();
     if(!we.length){el.innerHTML=`<div style="color:var(--muted);text-align:center;padding:40px 0">No metrics logged yet.</div>`;return;}
     el.innerHTML=we.map(w=>`
       <div class="hist-card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
         <div style="font-size:12px;color:var(--muted)">${fmt(w.date)}</div>
         <div style="font-size:16px;font-weight:700;color:#a78bfa">${w.weight} kg</div>
+        ${dupBadge(w.date,dm)?`<div style="width:100%">${dupBadge(w.date,dm)}</div>`:''}
         <div style="font-size:12px;color:var(--pink)">BMI ${calcBMI(w.weight,data.profile.height)}</div>
         ${w.bodyFat?`<div style="font-size:12px;color:#34d399">${w.bodyFat}% BF</div>`:''}
         <div style="display:flex;gap:6px;width:100%;justify-content:flex-end">
