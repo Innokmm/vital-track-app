@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v27</title>
+<title>Vital Track v28</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -907,6 +907,7 @@ async function syncNow(manual){
     const ts=new Date().toISOString();
     localStorage.setItem('vt_lastsync',ts); try{updateDebug();}catch(e){}
     setSyncStatus('ok','Synced '+new Date(ts).toLocaleTimeString());
+    loadSteps();
   }catch(e){
     setSyncStatus('err','Failed: '+e.message);
     if(manual) alert('Sync failed: '+e.message);
@@ -926,7 +927,8 @@ function renderSyncCard(){
    `<input type="password" id="gh-token" placeholder="github_pat_…" autocomplete="off">`+
    `<button class="btn-primary" style="margin-top:10px" onclick="saveGh()">Save &amp; sync now</button>`+
    (c?`<button class="btn-primary" style="margin-top:8px;background:#333;color:#ddd" onclick="disconnectGh()">Disconnect this device</button>`:'')+
-   `<div id="sync-msg" style="font-size:12px;color:#888;margin-top:8px">${last?'Last sync '+new Date(last).toLocaleString():'Not synced yet'}</div>`;
+   `<div id="sync-msg" style="font-size:12px;color:#888;margin-top:8px">${last?'Last sync '+new Date(last).toLocaleString():'Not synced yet'}</div>`+
+   `<div style="font-size:12px;color:#888;margin-top:4px">${localStorage.getItem('vt_steps_msg')||'Steps: not loaded yet (read from steps/ in this repository, written by the step app)'}</div>`;
 }
 function saveGh(){
   const repo=document.getElementById('gh-repo').value.trim().replace(/^https:\/\/github\.com\//,'');
@@ -1125,6 +1127,35 @@ function showPage(id, btn) {
 
 // ── Dashboard ─────────────────────────────────────────────────────
 
+// ── v28: daily steps from the step-counter app (read-only, steps/YYYY-MM.csv in the data repo) ──
+function stepsCache(){try{return JSON.parse(localStorage.getItem('vt_steps')||'{}');}catch(e){return{};}}
+function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+async function loadSteps(){
+  const c=ghCfg(); if(!c||!c.token||!c.repo) return;
+  const now=new Date(), months=[];
+  for(let i=0;i<2;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1); months.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));}
+  const cache=stepsCache(); let found=0, err='';
+  for(const m of months){
+    try{
+      const r=await fetchWithTimeout('https://api.github.com/repos/'+c.repo+'/contents/steps/'+m+'.csv',{cache:'no-store',headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github.raw+json'}},15000);
+      if(r.status===404) continue;
+      if(!r.ok){err=await ghErr(r);continue;}
+      const txt=await r.text();
+      txt.split(/\r?\n/).slice(1).forEach(line=>{const p=line.split(','); if(/^\d{4}-\d\d-\d\d$/.test(p[0])&&p[1]&&!isNaN(+p[1])){cache[p[0]]=+p[1];found++;}});
+    }catch(e){err=e.message;}
+  }
+  localStorage.setItem('vt_steps',JSON.stringify(cache));
+  localStorage.setItem('vt_steps_msg',err?('Steps: '+err):(found?('Steps loaded '+new Date().toLocaleTimeString()):'No steps files found in '+c.repo+'/steps/ yet'));
+  try{renderDashboard();updateDebug();}catch(e){}
+}
+function stepsSummary(){
+  const c=stepsCache(), now=new Date(); const ds=Object.keys(c);
+  if(!ds.length) return null;
+  const y=ymd(new Date(now.getTime()-864e5));
+  const week=[]; for(let i=1;i<=7;i++){const k=ymd(new Date(now.getTime()-i*864e5)); if(c[k]!==undefined) week.push(c[k]);}
+  return {yesterday:c[y], avg:week.length?Math.round(week.reduce((a,b)=>a+b,0)/week.length):null, days:week.length, last:ds.sort().pop()};
+}
+
 function renderCoach(){
   const el=document.getElementById('coach-card'); if(!el)return;
   const now=new Date(); const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -1148,6 +1179,12 @@ function renderCoach(){
     bfLine=d<0?`Body fat is down ${Math.abs(d)} points since ${fmt(ref.date)}. Keep going.`:d>0?`Body fat is up ${d} points since ${fmt(ref.date)}. The tips below target this.`:`Body fat is flat since ${fmt(ref.date)}.`;
   }
   const tips=[];
+  const stp=stepsSummary();
+  if(stp&&stp.avg!==null&&stp.days>=3){
+    if(stp.avg<7000) tips.push(`👟 Steps average ${stp.avg.toLocaleString('en-NZ')} a day (${stp.days} days). A 20-minute brisk walk after dinner adds about 2,000 steps.`);
+    else if(stp.avg<10000) tips.push(`👟 Steps average ${stp.avg.toLocaleString('en-NZ')} a day. Good base. Making some of them brisk helps fat loss more than slow steps.`);
+    else tips.push(`👟 Steps average ${stp.avg.toLocaleString('en-NZ')} a day. Excellent. Keep it up and watch the diet side.`);
+  }
   if(wl.length<2) tips.push(`🏋️ ${wl.length} workout${wl.length===1?'':'s'} in the last 7 days. Aim for 2–3: strength training protects muscle while fat comes down.`);
   else tips.push(`🏋️ ${wl.length} workouts this week. Good. Add a weekend hike or a 30–40 min walk on a rest day for extra fat burn.`);
   if(days<4) tips.push(`📝 Meals logged on only ${days} of the last 7 days. Logging more gives better suggestions.`);
@@ -1160,7 +1197,7 @@ function renderCoach(){
   tips.push(`🥬 Fibre and unsaturated fats help both fat loss and cholesterol: oats, beans, salmon, olive oil, vegetables.`);
   el.innerHTML=`<div class="card-title">🎯 Fat-loss coach · last 7 days</div>
     ${bfLine?`<div style="font-size:13px;color:#34d399;font-weight:700;margin-bottom:8px">${bfLine}</div>`:''}
-    ${tips.slice(0,4).map(t=>`<div style="font-size:13px;color:#ccc;line-height:1.5;margin-bottom:8px">${t}</div>`).join('')}
+    ${tips.slice(0,5).map(t=>`<div style="font-size:13px;color:#ccc;line-height:1.5;margin-bottom:8px">${t}</div>`).join('')}
     <div style="font-size:11px;color:#666;margin-top:4px">General guidance from your logs, not medical advice.</div>`;
 }
 
@@ -1185,6 +1222,11 @@ function renderDashboard(){
     {label:'Body Fat',val:lastBF?lastBF+'%':'—',unit:'',color:lastBF?'#34d399':'#444'},
     {label:'Target',val:profile.targetWeight,unit:'kg',color:'#fb923c'},
   ];
+  const st=stepsSummary();
+  if(st){
+    stats.push({label:'Steps yesterday',val:st.yesterday!==undefined?st.yesterday.toLocaleString('en-NZ'):'—',unit:'',color:'#22d3ee'});
+    stats.push({label:'7-day avg steps',val:st.avg!==null?st.avg.toLocaleString('en-NZ'):'—',unit:'',color:'#38bdf8'});
+  }
   document.getElementById('stats-grid').innerHTML=stats.map(s=>`
     <div class="stat-card" style="border-top:3px solid ${s.color}">
       <div class="stat-val" style="color:${s.color}">${s.val}</div>
