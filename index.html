@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v25</title>
+<title>Vital Track v26</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -1639,33 +1639,78 @@ function renderIndicators(){
   html+=healthBadgeHTML(wtS);
   document.getElementById('indicators-content').innerHTML=html;
 
-  // Trends
+  // Trends (v26: range pills, all history in the values table)
   const tc=document.getElementById('trends-card');
-  if(wLogs.length>=2){
+  const allW=data.weightLogs.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  if(allW.length>=2){
     tc.style.display='block';
-    let th=renderSVGTrend(wLogs,'weight','#a78bfa','Weight (kg)');
-    const bfLogs=wLogs.filter(l=>l.bodyFat);
-    if(bfLogs.length>=2) th+=renderSVGTrend(bfLogs,'bodyFat','#34d399','Body Fat (%)');
+    const days={'30d':30,'90d':90,'1y':365,'all':0}[trendRange];
+    let tLogs=allW;
+    if(days){const cut=new Date(Date.now()-days*864e5); const cs=cut.getFullYear()+'-'+String(cut.getMonth()+1).padStart(2,'0')+'-'+String(cut.getDate()).padStart(2,'0'); tLogs=allW.filter(l=>String(l.date)>=cs);}
+    const pills=[['30d','30 days'],['90d','3 months'],['1y','1 year'],['all','All']].map(([k,t])=>`<button class="pill${k===trendRange?' active':''}" onclick="setTrendRange('${k}')">${t}</button>`).join('');
+    let th=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px">${pills}</div>`;
+    const a=renderSVGTrend(tLogs,'weight','#a78bfa','Weight (kg)');
+    const bfLogs=tLogs.filter(l=>l.bodyFat);
+    const b=bfLogs.length>=2?renderSVGTrend(bfLogs,'bodyFat','#34d399','Body Fat (%)'):'';
+    th+=(a||b)?a+b:'<div style="font-size:13px;color:#888;margin-top:10px">Fewer than 2 entries in this range. Pick a longer range.</div>';
     document.getElementById('trends-content').innerHTML=th;
   } else { tc.style.display='none'; }
 }
 
+let trendRange='90d';
+function setTrendRange(k){ trendRange=k; renderIndicators(); }
+
+// ── v26: trend charts with readable values ──
+const _trend={};
 function renderSVGTrend(logs,field,color,label){
-  const vals=logs.map(l=>parseFloat(l[field])).filter(v=>!isNaN(v));
-  if(vals.length<2)return'';
-  const maxV=Math.max(...vals)+1,minV=Math.min(...vals)-1,W=300,H=80;
-  const px=i=>(i/(vals.length-1))*W;
-  const py=v=>H-10-((v-minV)/(maxV-minV))*(H-20);
-  const pts=vals.map((v,i)=>`${px(i)},${py(v)}`).join(' ');
-  const dots=vals.map((v,i)=>`<circle cx="${px(i)}" cy="${py(v)}" r="4" fill="${color}"/>`).join('');
+  const pts0=logs.map(l=>({d:l.date,v:parseFloat(l[field])})).filter(p=>!isNaN(p.v));
+  if(pts0.length<2)return'';
+  _trend[field]={pts:pts0,color:color,unit:field==='weight'?' kg':'%'};
+  const vals=pts0.map(p=>p.v), unit=_trend[field].unit;
+  const mx=Math.max(...vals), mn=Math.min(...vals);
+  const W=Math.max(240,(document.getElementById('trends-content')||{}).clientWidth||300), H=120, padL=34, padR=8, padT=10, padB=10;
+  const rng=(mx-mn)||1;
+  const px=i=>padL+(i/(vals.length-1))*(W-padL-padR);
+  const py=v=>padT+(1-((v-mn)/rng))*(H-padT-padB);
+  const pl=pts0.map((p,i)=>px(i).toFixed(1)+','+py(p.v).toFixed(1)).join(' ');
+  const dots=pts0.map((p,i)=>`<circle cx="${px(i).toFixed(1)}" cy="${py(p.v).toFixed(1)}" r="3.5" fill="${color}"/>`).join('');
+  const f1=v=>v.toFixed(1);
+  const axis=`<text x="${padL-4}" y="${padT+4}" text-anchor="end" font-size="10" fill="#888">${f1(mx)}</text><text x="${padL-4}" y="${H-padB}" text-anchor="end" font-size="10" fill="#888">${f1(mn)}</text>
+    <line x1="${padL}" x2="${W-padR}" y1="${padT}" y2="${padT}" stroke="#2a2a35" stroke-dasharray="3 3"/><line x1="${padL}" x2="${W-padR}" y1="${H-padB}" y2="${H-padB}" stroke="#2a2a35" stroke-dasharray="3 3"/>`;
+  const last=pts0[pts0.length-1], first=pts0[0];
+  const rows=pts0.map((p,i)=>{
+    const prev=i>0?pts0[i-1].v:null;
+    const dlt=prev===null?'':(()=>{const x=Math.round((p.v-prev)*10)/10; return x===0?'0':(x>0?'+':'')+x;})();
+    return `<tr><td>${fmt(p.d)}</td><td style="text-align:right;font-weight:600;color:${color}">${f1(p.v)}${unit}</td><td style="text-align:right;color:#888">${dlt}</td></tr>`;
+  }).reverse().join('');
   return `<div class="trend-wrap">
     <div class="trend-label">${label}</div>
-    <svg width="100%" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-      <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>
+    <div id="tr-read-${field}" style="font-size:13px;min-height:18px;margin-bottom:2px;color:${color};font-weight:700">${fmt(last.d)} · ${f1(last.v)}${unit}</div>
+    <svg id="tr-svg-${field}" width="100%" height="${H}" viewBox="0 0 ${W} ${H}" style="touch-action:pan-y;display:block" onpointerdown="trendPick(event,'${field}')" onpointermove="if(event.pressure>0||event.pointerType==='mouse')trendPick(event,'${field}')">
+      ${axis}
+      <polyline points="${pl}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>
       ${dots}
+      <circle id="tr-sel-${field}" cx="${px(pts0.length-1).toFixed(1)}" cy="${py(last.v).toFixed(1)}" r="6" fill="none" stroke="#fff" stroke-width="2"/>
     </svg>
-    <div class="trend-dates"><span>${fmt(logs[0].date)}</span><span style="font-weight:700;color:${color}">${vals[vals.length-1]}${field==='weight'?' kg':'%'}</span><span>${fmt(logs[logs.length-1].date)}</span></div>
+    <div class="trend-dates"><span>${fmt(first.d)}</span><span style="color:#888">Tap a point</span><span>${fmt(last.d)}</span></div>
+    <details style="margin-top:6px"><summary style="font-size:12px;color:var(--muted);cursor:pointer">All values (${pts0.length})</summary>
+      <table style="width:100%;font-size:12px;margin-top:6px;border-collapse:collapse"><tr style="color:#888"><td>Date</td><td style="text-align:right">Value</td><td style="text-align:right">Change</td></tr>${rows}</table>
+    </details>
   </div>`;
+}
+function trendPick(ev,field){
+  const t=_trend[field]; if(!t)return;
+  const svg=document.getElementById('tr-svg-'+field); const r=svg.getBoundingClientRect();
+  const vb=svg.viewBox.baseVal, padL=34, padR=8;
+  const x=(ev.clientX-r.left)/r.width*vb.width;
+  let i=Math.round((x-padL)/(vb.width-padL-padR)*(t.pts.length-1));
+  i=Math.max(0,Math.min(t.pts.length-1,i));
+  const p=t.pts[i], vals=t.pts.map(q=>q.v), mx=Math.max(...vals), mn=Math.min(...vals), rng=(mx-mn)||1;
+  const H=vb.height, padT=10, padB=10;
+  const sel=document.getElementById('tr-sel-'+field);
+  sel.setAttribute('cx',(padL+(i/(t.pts.length-1))*(vb.width-padL-padR)).toFixed(1));
+  sel.setAttribute('cy',(padT+(1-((p.v-mn)/rng))*(H-padT-padB)).toFixed(1));
+  document.getElementById('tr-read-'+field).textContent=fmt(p.d)+' · '+p.v.toFixed(1)+t.unit;
 }
 
 // ── History ───────────────────────────────────────────────────────
