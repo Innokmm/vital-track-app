@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v29</title>
+<title>Vital Track v30</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -1185,6 +1185,102 @@ function stepsSummary(){
   return {yesterday:c[y], avg:week.length?Math.round(week.reduce((a,b)=>a+b,0)/week.length):null, days:week.length, last:ds.sort().pop()};
 }
 
+// ── v30: coach mode (hard rules) + optional AI-written advice ──
+function coachMode(){
+  const logs=data.weightLogs.slice().sort((a,b)=>normaliseDate(a.date).localeCompare(normaliseDate(b.date)));
+  const last=logs.length?logs[logs.length-1]:null;
+  const w=last?parseFloat(last.weight):data.profile.weight;
+  const bfL=logs.filter(l=>l.bodyFat); const bf=bfL.length?parseFloat(bfL[bfL.length-1].bodyFat):null;
+  const target=parseFloat(data.profile.targetWeight)||w;
+  const age=getAge(); const ceil=(age!==null&&age>=40)?21:19;
+  let mode,text;
+  if(bf!==null&&bf<=15){ mode='maintain'; text=`Mode: Maintain. Body fat ${bf}% is already low, so no fat loss is advised. Eat enough and keep strength training.`; }
+  else if(w<target-0.5){ mode='build'; text=`Mode: Build muscle. Weight ${w} kg is below your ${target} kg target, so no fat loss is advised. Eat enough, prioritise protein and strength training.`; }
+  else if(bf!==null&&bf>ceil){ mode='lose'; text=`Mode: Gentle fat loss. Body fat ${bf}% is above the healthy range for your age (about 11–${ceil}%).`; }
+  else { mode='recomp'; text=`Mode: Build muscle and hold weight. ${bf!==null?'Body fat '+bf+'% is in the healthy range.':'Keep weight steady.'}`; }
+  return {mode,text,w,bf,target,age};
+}
+const COACH_SYS="You are a supportive health coach writing for one adult man. Reply ONLY with valid JSON (no markdown): {\"headline\":\"one short sentence\",\"tips\":[\"tip 1\",\"tip 2\",\"tip 3\"]}. Write 3 or 4 short, specific tips (each under 200 characters) based on the data given: name foods he actually ate and suggest concrete heart-healthy swaps or additions, and comment on workouts and steps. The MODE field is a hard limit decided by the app. If MODE is maintain or build, never suggest losing weight or body fat, cutting calories, or fasting; focus on eating enough, protein and strength training. If MODE is recomp, aim to hold weight and build muscle. Only if MODE is lose may you suggest a gentle, modest calorie reduction. He has slightly raised cholesterol, so favour a heart-healthy diet. Be encouraging and practical. No medical diagnoses. Use metric units.";
+function coachPayload(){
+  const m=coachMode(), now=new Date();
+  const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const from=iso(new Date(now.getTime()-6*864e5));
+  const meals=data.mealLogs.filter(x=>normaliseDate(x.date)>=from).map(x=>`${normaliseDate(x.date)} ${x.category}: ${String(x.description).slice(0,80)} [${x.mealStatus||'not assessed'}${x.protein>0?', '+x.protein+' g protein':''}]`);
+  const wk=data.workoutLogs.filter(x=>normaliseDate(x.date)>=from).map(x=>`${normaliseDate(x.date)} ${x.type}`);
+  const st=stepsSummary();
+  return 'MODE: '+m.mode+'\nAge: '+(m.age||'unknown')+', height '+data.profile.height+' cm, weight '+m.w+' kg (target '+m.target+' kg), body fat '+(m.bf!==null?m.bf+'%':'unknown')+
+    '\nSteps: '+(st&&st.avg!==null?'7-day average '+st.avg+' per day':'no data')+
+    '\nWorkouts last 7 days ('+wk.length+'): '+(wk.join('; ')||'none')+
+    '\nMeals last 7 days ('+meals.length+'):\n'+(meals.join('\n')||'none logged');
+}
+function coachClean(p,mode){
+  if(!p||!Array.isArray(p.tips)) throw new Error('Unexpected reply from the AI.');
+  let tips=p.tips.filter(t=>typeof t==='string'&&t.trim()).map(t=>t.trim().slice(0,260));
+  if(mode!=='lose'){ const bad=/(lose|losing|cut|cutting|reduce|reducing|drop|burn)\s+(\w+\s+){0,3}(fat|weight)|calorie deficit|cut calories|fasting|eat less/i; tips=tips.filter(t=>!bad.test(t)); }
+  if(!tips.length) throw new Error('The AI reply was not usable.');
+  return {headline:String(p.headline||'').slice(0,200),tips:tips.slice(0,4)};
+}
+function coachParse(raw){
+  raw=String(raw||'').replace(/<think>[\s\S]*?<\/think>/g,'').replace(/```json|```/g,'').trim();
+  try{return JSON.parse(raw);}catch(e){const m=raw.match(/\{[\s\S]*\}/); if(!m) throw new Error('Unexpected reply from the AI.'); return JSON.parse(m[0]);}
+}
+async function coachGroq(prompt,key){
+  const models=await groqModels(key); if(!models.length) throw new Error('Groq lists no usable model for this key.');
+  let last='',tried=[];
+  for(const mdl of models.slice(0,3)){
+    try{
+      const mk=(strict)=>{const b={model:mdl,messages:[{role:'system',content:COACH_SYS},{role:'user',content:prompt}],temperature:0.4};
+        if(strict){b.response_format={type:'json_object'}; if(/gpt-oss/.test(mdl)) b.reasoning_effort='low';}
+        return {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)};};
+      let r=await groqFetch('chat/completions',mk(true),key,20000);
+      if(r.status===400){const r2=await groqFetch('chat/completions',mk(false),key,20000); if(r2.ok) r=r2;}
+      if(!r.ok){const e=new Error(await groqErr(r)); e.status=r.status; throw e;}
+      const d=await r.json();
+      return {p:coachParse(d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content),by:'Groq'};
+    }catch(e){ tried.push(mdl); last=e.message; if(e.status===401||e.blocked) break; }
+  }
+  throw new Error(last||'Groq failed.');
+}
+async function coachGemini(prompt,c){
+  const model=c.model||await geminiPickModel(c.key);
+  const body=JSON.stringify({systemInstruction:{parts:[{text:COACH_SYS}]},contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.4}});
+  const r=await geminiFetch('models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json'},body,_timeout:30000},c.key);
+  if(!r.ok) throw new Error(await geminiErr(r));
+  const d=await r.json();
+  const raw=(d.candidates&&d.candidates[0]&&d.candidates[0].content&&d.candidates[0].content.parts||[]).map(x=>x.text||'').join('');
+  return {p:coachParse(raw),by:'Gemini'};
+}
+let _coachBusy=false,_coachErr='';
+async function coachAsk(){
+  if(_coachBusy) return;
+  const g=groqCfg(), c=geminiCfg(); const hasG=!!(g&&g.key), hasM=!!(c&&c.key);
+  if(!hasG&&!hasM){ _coachErr='Add a free Groq or Gemini key in Debug → AI Assess first.'; renderCoach(); return; }
+  _coachBusy=true; _coachErr=''; renderCoach();
+  const mode=coachMode().mode, prompt=coachPayload();
+  try{
+    let res,note='';
+    if(hasG){ try{ res=await coachGroq(prompt,g.key); }catch(e){ if(!hasM) throw e; res=await coachGemini(prompt,c); note=' (Groq unavailable)'; } }
+    else res=await coachGemini(prompt,c);
+    const out=coachClean(res.p,mode);
+    localStorage.setItem('vt_coach_ai',JSON.stringify({date:new Date().toDateString(),mode,by:res.by+note,out}));
+  }catch(e){ _coachErr='AI advice failed: '+e.message; }
+  _coachBusy=false; renderCoach();
+}
+function coachAIBlock(mode){
+  let saved=null; try{saved=JSON.parse(localStorage.getItem('vt_coach_ai')||'null');}catch(e){}
+  const fresh=saved&&saved.date===new Date().toDateString()&&saved.mode===mode;
+  let h='<div style="border-top:1px solid #2a2a33;margin-top:10px;padding-top:10px">';
+  if(fresh){
+    h+=`<div style="font-size:12px;color:#a78bfa;font-weight:700;margin-bottom:6px">✨ Personalised by ${saved.by}</div>`;
+    if(saved.out.headline) h+=`<div style="font-size:13px;color:#e5e5e5;font-weight:700;margin-bottom:6px">${saved.out.headline.replace(/</g,'&lt;')}</div>`;
+    h+=saved.out.tips.map(t=>`<div style="font-size:13px;color:#ccc;line-height:1.5;margin-bottom:6px">• ${t.replace(/</g,'&lt;')}</div>`).join('');
+  }
+  if(_coachErr) h+=`<div style="font-size:12px;color:#f87171;margin-bottom:6px">${_coachErr.replace(/</g,'&lt;')}</div>`;
+  h+=`<button class="pill" style="margin-top:2px" onclick="coachAsk()" ${_coachBusy?'disabled':''}>${_coachBusy?'⟳ Asking AI…':(fresh?'↻ Refresh AI advice':'✨ Personalise with AI')}</button>`;
+  h+=`<div style="font-size:11px;color:#666;margin-top:6px">Sends your last 7 days of meals, workouts, steps and body numbers (no name, no date of birth). One request per tap.</div></div>`;
+  return h;
+}
+
 function renderCoach(){
   const el=document.getElementById('coach-card'); if(!el)return;
   const now=new Date(); const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -1199,23 +1295,24 @@ function renderCoach(){
   const pd=Object.keys(byDay).filter(d=>cnt[d]>=3).map(d=>byDay[d]); const avgP=pd.length?Math.round(pd.reduce((a,b)=>a+b,0)/pd.length):0;
   const snacks=ml.filter(m=>m.category==='Snack').length;
   // body-fat trend, last ~30 days
+  const CM=coachMode(), isLose=CM.mode==='lose';
   const bf=data.weightLogs.filter(l=>l.bodyFat).slice().sort((a,b)=>normaliseDate(a.date).localeCompare(normaliseDate(b.date)));
   let bfLine='';
   if(bf.length>=2){
     const last=bf[bf.length-1], cut=iso(new Date(now.getTime()-30*864e5));
     const ref=bf.find(l=>normaliseDate(l.date)>=cut&&l!==last)||bf[bf.length-2];
     const d=Math.round((last.bodyFat-ref.bodyFat)*10)/10;
-    bfLine=d<0?`Body fat is down ${Math.abs(d)} points since ${fmt(ref.date)}. Keep going.`:d>0?`Body fat is up ${d} points since ${fmt(ref.date)}. The tips below target this.`:`Body fat is flat since ${fmt(ref.date)}.`;
+    bfLine=d<0?`Body fat is down ${Math.abs(d)} points since ${fmt(ref.date)}.${isLose?' Keep going.':''}`:d>0?`Body fat is up ${d} points since ${fmt(ref.date)}.${isLose?' The tips below target this.':''}`:`Body fat is flat since ${fmt(ref.date)}.`;
   }
   const tips=[];
   const stp=stepsSummary();
   if(stp&&stp.avg!==null&&stp.days>=3){
     if(stp.avg<7000) tips.push(`👟 Steps average ${stp.avg.toLocaleString('en-NZ')} a day (${stp.days} days). A 20-minute brisk walk after dinner adds about 2,000 steps.`);
-    else if(stp.avg<10000) tips.push(`👟 Steps average ${stp.avg.toLocaleString('en-NZ')} a day. Good base. Making some of them brisk helps fat loss more than slow steps.`);
-    else tips.push(`👟 Steps average ${stp.avg.toLocaleString('en-NZ')} a day. Excellent. Keep it up and watch the diet side.`);
+    else if(stp.avg<10000) tips.push(`👟 Steps average ${stp.avg.toLocaleString('en-NZ')} a day. Good base. Making some of them brisk helps fitness${isLose?' and fat loss':''} more than slow steps.`);
+    else tips.push(`👟 Steps average ${stp.avg.toLocaleString('en-NZ')} a day. Excellent. Keep it up${isLose?' and watch the diet side':''}.`);
   }
-  if(wl.length<2) tips.push(`🏋️ ${wl.length} workout${wl.length===1?'':'s'} in the last 7 days. Aim for 2–3: strength training protects muscle while fat comes down.`);
-  else tips.push(`🏋️ ${wl.length} workouts this week. Good. Add a weekend hike or a 30–40 min walk on a rest day for extra fat burn.`);
+  if(wl.length<2) tips.push(`🏋️ ${wl.length} workout${wl.length===1?'':'s'} in the last 7 days. Aim for 2–3: strength training builds and protects muscle.`);
+  else tips.push(`🏋️ ${wl.length} workouts this week. Good. Add a weekend hike or a 30–40 min walk on a rest day for fitness and recovery.`);
   if(days<4) tips.push(`📝 Meals logged on only ${days} of the last 7 days. Logging more gives better suggestions.`);
   if(unh.length>=2){
     const ex=unh.slice(-2).map(m=>`"${String(m.description).slice(0,40)}"`).join(' and ');
@@ -1223,11 +1320,12 @@ function renderCoach(){
   } else if(hea.length>=ml.length*0.7 && ml.length>=4) tips.push(`✅ ${hea.length} of ${ml.length} meals were healthy. Keep this up.`);
   if(avgP && avgP<100) tips.push(`💪 Average protein ${avgP} g on days with 3+ meals logged. A rough guide for building muscle is about 110 g (1.6 g per kg). Try Greek yogurt, eggs, fish, chicken, lentils or tofu.`);
   if(snacks>=5) tips.push(`🍪 ${snacks} snacks this week. Swap some for fruit, nuts (a small handful) or yogurt.`);
-  tips.push(`🥬 Fibre and unsaturated fats help both fat loss and cholesterol: oats, beans, salmon, olive oil, vegetables.`);
-  el.innerHTML=`<div class="card-title">🎯 Fat-loss coach · last 7 days</div>
+  tips.push(`🥬 Fibre and unsaturated fats help cholesterol${isLose?' and fat loss':' and muscle recovery'}: oats, beans, salmon, olive oil, vegetables.`);
+  el.innerHTML=`<div class="card-title">🎯 Coach · last 7 days</div>
+    <div style="font-size:13px;color:#e5e5e5;background:#1c1c24;border-radius:10px;padding:8px 10px;margin-bottom:8px;line-height:1.5">${CM.text}</div>
     ${bfLine?`<div style="font-size:13px;color:#34d399;font-weight:700;margin-bottom:8px">${bfLine}</div>`:''}
     ${tips.slice(0,5).map(t=>`<div style="font-size:13px;color:#ccc;line-height:1.5;margin-bottom:8px">${t}</div>`).join('')}
-    <div style="font-size:11px;color:#666;margin-top:4px">General guidance from your logs, not medical advice.</div>`;
+    <div style="font-size:11px;color:#666;margin-top:4px">General guidance from your logs, not medical advice.</div>${coachAIBlock(CM.mode)}`;
 }
 
 function renderDashboard(){
