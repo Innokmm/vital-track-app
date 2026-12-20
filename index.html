@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Vital Track v28</title>
+<title>Vital Track v29</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -349,6 +349,10 @@
       <div class="card">
         <div class="card-title">☁ GitHub Sync</div>
         <div id="sync-content"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">👟 Steps source</div>
+        <div id="steps-src"></div>
       </div>
       <div class="card">
         <div class="card-title">Auto Backups</div>
@@ -1130,8 +1134,9 @@ function showPage(id, btn) {
 // ── v28: daily steps from the step-counter app (read-only, steps/YYYY-MM.csv in the data repo) ──
 function stepsCache(){try{return JSON.parse(localStorage.getItem('vt_steps')||'{}');}catch(e){return{};}}
 function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function stepsCfg(){try{return JSON.parse(localStorage.getItem('vt_stepsrc')||'null');}catch(e){return null;}}
 async function loadSteps(){
-  const c=ghCfg(); if(!c||!c.token||!c.repo) return;
+  const sc=stepsCfg(); const c=(sc&&sc.repo&&sc.token)?sc:ghCfg(); if(!c||!c.token||!c.repo) return;
   const now=new Date(), months=[];
   for(let i=0;i<2;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1); months.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));}
   const cache=stepsCache(); let found=0, err='';
@@ -1148,6 +1153,30 @@ async function loadSteps(){
   localStorage.setItem('vt_steps_msg',err?('Steps: '+err):(found?('Steps loaded '+new Date().toLocaleTimeString()):'No steps files found in '+c.repo+'/steps/ yet'));
   try{renderDashboard();updateDebug();}catch(e){}
 }
+
+function renderStepsCard(){
+  const el=document.getElementById('steps-src'); if(!el) return;
+  const sc=stepsCfg();
+  el.innerHTML=
+   `<div style="font-size:12px;color:#888;margin-bottom:8px">Daily steps come from the walk and cycle app's backup (files steps/YYYY-MM.csv). Enter that app's private backup repository and a separate read-only token. Leave empty to use the main data repository.</div>`+
+   `<label class="field-label">Steps repository (owner/name)</label>`+
+   `<input type="text" id="st-repo" value="${sc?sc.repo:''}" placeholder="owner/name">`+
+   `<label class="field-label" style="margin-top:8px">Read-only token ${sc&&sc.token?'(saved ✓ — leave empty to keep)':''}</label>`+
+   `<input type="password" id="st-token" placeholder="github_pat_…" autocomplete="off">`+
+   `<button class="btn-primary" style="margin-top:10px" onclick="saveStepsSrc()">Save &amp; load steps</button>`+
+   (sc?`<button class="btn-primary" style="margin-top:8px;background:#333;color:#ddd" onclick="clearStepsSrc()">Remove steps source</button>`:'')+
+   `<div id="st-msg" style="font-size:12px;color:#888;margin-top:8px">${localStorage.getItem('vt_steps_msg')||'Not loaded yet'}</div>`;
+}
+async function saveStepsSrc(){
+  const repo=document.getElementById('st-repo').value.trim().replace(/^https:\/\/github\.com\//,'');
+  const tok=document.getElementById('st-token').value.trim()||(stepsCfg()&&stepsCfg().token)||'';
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!tok){alert('Enter the repository as owner/name and paste a token (in this field only).');return;}
+  localStorage.setItem('vt_stepsrc',JSON.stringify({repo,token:tok}));
+  document.getElementById('st-msg').textContent='Loading…';
+  await loadSteps(); renderStepsCard();
+}
+function clearStepsSrc(){ localStorage.removeItem('vt_stepsrc'); localStorage.removeItem('vt_steps'); localStorage.removeItem('vt_steps_msg'); renderStepsCard(); try{renderDashboard();}catch(e){} }
+document.addEventListener('DOMContentLoaded',()=>{ renderStepsCard(); setTimeout(loadSteps,1500); });
 function stepsSummary(){
   const c=stepsCache(), now=new Date(); const ds=Object.keys(c);
   if(!ds.length) return null;
